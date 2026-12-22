@@ -1,4 +1,6 @@
+import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
+import { dashboardCredentials } from "@/shared/auth/dashboard-credentials";
 import { backendBaseUrl, PortalRevalidateSeconds } from "@/shared/config/env";
 
 const visibilitySchema = z.union([z.literal("public"), z.literal("private")]);
@@ -69,6 +71,20 @@ export async function fetchPortalDoc(input: {
   return fetchJson(docUrl(input), docSchema);
 }
 
+/**
+ * Portal page entry: a missing doc and a private doc the viewer cannot read look the same (404), so
+ * signed-out viewers are sent to log in and signed-in viewers get the not-found page.
+ */
+export async function fetchPortalDocForViewer(input: { readonly orgSlug: string; readonly docSlug: string }, callbackPath: string): Promise<PortalDoc> {
+  try {
+    return await fetchPortalDoc(input);
+  } catch (error) {
+    if (!(error instanceof PortalBackendError) || error.statusCode !== 404) throw error;
+    if ((await dashboardCredentials()) === null) redirect(`/login?callbackUrl=${encodeURIComponent(callbackPath)}`);
+    notFound();
+  }
+}
+
 export async function fetchLatestReadyVersion(input: {
   readonly orgSlug: string;
   readonly docSlug: string;
@@ -119,10 +135,18 @@ export async function executeTryItOut(input: {
 }
 
 async function fetchJson<T>(url: URL, schema: z.ZodType<T>, headers?: HeadersInit): Promise<T> {
-  const response = await fetch(url, {
+  let response = await fetch(url, {
     ...(headers === undefined ? {} : { headers }),
     next: { revalidate: PortalRevalidateSeconds },
   });
+  // Private docs answer 404 to anonymous reads. Retry with the viewer's own session, uncached, so a
+  // member's response never lands in the shared cache; public pages keep their cached anonymous path.
+  if (response.status === 404 && headers === undefined) {
+    const session = await sessionHeaders();
+    if (session !== undefined) {
+      response = await fetch(url, { headers: session, cache: "no-store" });
+    }
+  }
   if (!response.ok) {
     throw new PortalBackendError(response.status, url.pathname);
   }
@@ -139,13 +163,19 @@ function authHeaders(apiToken: string | undefined): HeadersInit | undefined {
 async function postJson<T>(url: URL, body: unknown, schema: z.ZodType<T>): Promise<T> {
   const response = await fetch(url, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(await sessionHeaders()) },
+    cache: "no-store",
     body: JSON.stringify(body),
   });
   if (!response.ok) {
     throw new PortalBackendError(response.status, url.pathname);
   }
   return schema.parse(await response.json());
+}
+
+async function sessionHeaders(): Promise<Record<string, string> | undefined> {
+  const credentials = await dashboardCredentials();
+  return credentials === null ? undefined : { authorization: `Bearer ${credentials.dashboardAccessCredential}` };
 }
 
 export class PortalBackendError extends Error {

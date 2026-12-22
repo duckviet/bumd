@@ -6,7 +6,7 @@
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc -b tsconfig.json",
-    "bundle": "rm -rf dist && ncc build src/index.ts -o dist --source-map --license licenses.txt",
+    "bundle": "rm -rf dist && ncc build src/index.ts -o dist --license licenses.txt && rm -f dist/*.d.ts",
     "test": "node --test ../../tests/github-action.test.mjs"
   },
   "dependencies": {

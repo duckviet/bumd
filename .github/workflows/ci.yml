@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      # Ports match docker-compose.yml and the defaults baked into scripts and tests.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: bumd
+          POSTGRES_PASSWORD: bumd
+          POSTGRES_DB: bumd
+        ports: ["5436:5432"]
+        options: >-
+          --health-cmd "pg_isready -U bumd -d bumd"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6380:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Local-only CI credentials for the throwaway service containers above.
+      DATABASE_URL: postgresql://bumd:bumd@localhost:5436/bumd
+      OASDIFF_VERSION: 1.46.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install oasdiff
+        run: |
+          curl -sSfL "https://github.com/oasdiff/oasdiff/releases/download/v${OASDIFF_VERSION}/oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz" \
+            | tar -xz -C /usr/local/bin oasdiff
+          oasdiff --version
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Apply migrations
+        run: pnpm exec prisma migrate deploy --schema apps/backend/prisma/schema.prisma
+
+      - run: pnpm lint
+
+      # `pnpm test` builds everything first, so it also covers `pnpm build`.
+      - run: pnpm test
+
+      - name: GitHub Action bundle is up to date
+        run: |
+          pnpm --filter @bumd/github-action bundle
+          git status --porcelain packages/github-action/dist
+          test -z "$(git status --porcelain packages/github-action/dist)"

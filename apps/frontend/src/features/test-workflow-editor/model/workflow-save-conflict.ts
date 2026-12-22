@@ -1,5 +1,5 @@
 import type { WorkflowEditorAction } from "./workflow-editor-state";
-import { TestWorkflowApiError } from "../../../shared/api/test-workflow-api-error";
+import { TestWorkflowApiError } from "../../../shared/api/test-workflow-api-error.ts";
 
 export function saveFailureAction(error: unknown): WorkflowEditorAction {
   if (

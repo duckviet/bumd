@@ -1,10 +1,12 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Req, UseGuards } from "@nestjs/common";
 import { ApiTokenGuard } from "../auth/api-token.guard.js";
+import { DocReadAccessGuard } from "../auth/doc-read-access.guard.js";
 import type { ApiTokenRequest } from "../auth/api-token-request.js";
 import { CatalogError, catalogHttpException } from "./catalog-errors.js";
 import { CatalogService } from "./catalog.service.js";
 
 @Controller("v1/orgs/:orgSlug/docs/:docSlug")
+@UseGuards(DocReadAccessGuard)
 export class PortalDocsController {
   public constructor(private readonly catalog: CatalogService) {}
 

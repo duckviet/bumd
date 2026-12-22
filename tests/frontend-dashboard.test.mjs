@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
@@ -26,13 +27,25 @@ async function getOpenPort() {
   return address.port;
 }
 
-function startFrontend(port) {
+// Own backend per test: without BUMD_BACKEND_URL the frontend would silently use whatever runs on :3100.
+function startBackend(port) {
+  const child = spawn(process.execPath, ["--env-file-if-exists=.env", "apps/backend/dist/testing/manual-server.js"], {
+    cwd: new URL("..", import.meta.url),
+    detached: process.platform !== "win32",
+    env: { ...process.env, PORT: String(port), AUTH_SECRET: "test_auth_secret_not_secret_32_chars", DASHBOARD_AUTH_SECRET: "test_dashboard_auth_secret_not_secret_32_chars" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return { baseUrl: `http://${HOST}:${port}`, stop: () => stopChild(child), wait: () => waitUntilReady(child, `http://${HOST}:${port}/v1/dashboard/me`) };
+}
+
+function startFrontend(port, backendUrl) {
   const child = spawn("pnpm", ["--filter", "@bumd/frontend", "start", "--hostname", HOST, "--port", String(port)], {
     cwd: new URL("..", import.meta.url),
     detached: process.platform !== "win32",
     env: {
       ...process.env,
       AUTH_SECRET: "test_auth_secret_not_secret_32_chars",
+      BUMD_BACKEND_URL: backendUrl,
       BUMD_AUTH_TEST_INVITES: INVITES,
       NODE_ENV: "test",
     },
@@ -70,13 +83,41 @@ async function waitUntilReady(child, baseUrl) {
   throw new Error("frontend did not start");
 }
 
-async function withFrontend(callback) {
-  const frontend = startFrontend(await getOpenPort());
+const TEST_INVITES = [
+  ["member_acme", "org_acme", "member"],
+  ["guest_acme", "org_acme", "guest"],
+  ["member_other", "org_other", "member"],
+];
+
+// Fresh, unaccepted invites per test: invites are single-use, and each test signs up a new member with them.
+async function resetTestInvites() {
+  const pool = new pg.Pool({ connectionString: DATABASE_URL });
   try {
+    for (const [token, organizationId, role] of TEST_INVITES) {
+      const tokenHash = createHash("sha256").update(token).digest("hex");
+      await pool.query('DELETE FROM "Invite" WHERE "tokenHash" = $1', [tokenHash]);
+      await pool.query(
+        `INSERT INTO "Invite" (id, "tokenHash", "organizationId", role, "expiresAt", "createdBy", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4::"MembershipRole", '2099-01-01T00:00:00.000Z', 'test', NOW(), NOW())`,
+        [`inv_dashboard_${token}_${Date.now()}`, tokenHash, organizationId, role],
+      );
+    }
+  } finally {
+    await pool.end();
+  }
+}
+
+async function withFrontend(callback) {
+  await resetTestInvites();
+  const backend = startBackend(await getOpenPort());
+  const frontend = startFrontend(await getOpenPort(), backend.baseUrl);
+  try {
+    await backend.wait();
     await frontend.wait();
     await callback(frontend.baseUrl);
   } finally {
     await frontend.stop();
+    await backend.stop();
   }
 }
 
@@ -135,18 +176,50 @@ test("dashboard lists only member org docs and blocks cross org access", async (
 test("member creates doc and sees it in dashboard list", async () => {
   await withFrontend(async (baseUrl) => {
     const jar = await signupLoginAndInvite(baseUrl, "creator@example.com", "member_acme");
+    // Unique per run: the doc persists in the shared database and slugs are unique per organization.
+    const slug = `ledger-${Date.now()}`;
     const created = await request(baseUrl, "/app/acme/docs/new", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: form({ name: "Ledger API", slug: "ledger", visibility: "private", theme: "clean" }),
+      body: form({ name: "Ledger API", slug, visibility: "private", theme: "clean" }),
     }, jar);
     assert.equal(created.response.status, 303);
-    assert.match(created.response.headers.get("location") ?? "", /\/app\/acme\/docs\/ledger/u);
+    assert.match(created.response.headers.get("location") ?? "", new RegExp(`/app/acme/docs/${slug}`, "u"));
 
     const list = await request(baseUrl, "/app/acme/docs", {}, jar);
     assert.equal(list.response.status, 200);
     assert.match(list.body, /Ledger API/u);
     assert.match(list.body, /private/u);
+  });
+});
+
+test("signed-in user creates an organization from the dashboard and lands in it", async () => {
+  await withFrontend(async (baseUrl) => {
+    const jar = await signupLoginAndInvite(baseUrl, `org-maker-${Date.now()}@example.com`, "member_acme");
+    const home = await request(baseUrl, "/app", {}, jar);
+    assert.match(home.body, /Create an organization/u);
+    const post = (data, cookies) => request(baseUrl, "/organizations/new", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: form(data),
+    }, cookies);
+
+    const anonymous = await post({ name: "Nope", slug: `nope-${Date.now()}` }, new Map());
+    assert.match(anonymous.response.headers.get("location") ?? "", /\/login/u);
+
+    const slug = `team-${Date.now()}`;
+    const created = await post({ name: "Team", slug }, jar);
+    assert.equal(created.response.status, 303);
+    assert.equal(created.response.headers.get("location"), `/app/${slug}`);
+    const inside = await request(baseUrl, `/app/${slug}`, {}, jar);
+    assert.equal(inside.response.status, 200);
+
+    const taken = await post({ name: "Team again", slug }, jar);
+    assert.match(taken.response.headers.get("location") ?? "", /orgError=taken/u);
+    const invalid = await post({ name: "Bad", slug: "Bad Slug" }, jar);
+    assert.match(invalid.response.headers.get("location") ?? "", /orgError=invalid/u);
+    const withError = await request(baseUrl, "/app?orgError=taken", {}, jar);
+    assert.match(withError.body, /already taken/u);
   });
 });
 
@@ -350,6 +423,8 @@ test("doc settings repository linking and branch mappings workflow", async () =>
     const pool = new pg.Pool({ connectionString: DATABASE_URL });
 
     try {
+      // Unlinking keeps the repository row, which would hide it from "Link new repository" on the next run.
+      await pool.query(`DELETE FROM "GithubRepository" WHERE "githubRepoId" = '998877'`);
       // Seed GitHub installation first
       await pool.query(
         `INSERT INTO "GithubInstallation" (id, "organizationId", "githubInstallationId", "accountName", "createdAt", "updatedAt")

@@ -1,122 +1,8 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Delete,
-  Body,
-  Param,
-  Req,
-  HttpException,
-  HttpCode,
-  Inject,
-} from "@nestjs/common";
+import { Controller, Post, Req, HttpException, HttpCode, Inject } from "@nestjs/common";
 import { GithubService } from "./github.service.js";
-import { GithubWorker } from "./github-worker.js";
 import type { GithubJobData, PushWebhookPayload, PullRequestWebhookPayload } from "./github-types.js";
-import type { CreateMappingInput, LinkRepositoryInput } from "./github-types.js";
 import { GITHUB_QUEUE, type GithubQueue } from "./github-queue.js";
 import { requestId } from "../versions/deploy-errors.js";
-
-function notFound(message: string): HttpException {
-  return new HttpException(
-    { error: { code: "not_found", message, requestId: requestId(), details: {} } },
-    404,
-  );
-}
-
-function forbidden(message: string): HttpException {
-  return new HttpException(
-    { error: { code: "forbidden", message, requestId: requestId(), details: {} } },
-    403,
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Installations
-// ---------------------------------------------------------------------------
-
-@Controller("v1/orgs/:orgSlug/github/installations")
-export class GithubInstallationsController {
-  public constructor(private readonly githubService: GithubService) {}
-
-  @Get()
-  public async list(@Param("orgSlug") orgSlug: string): Promise<unknown> {
-    const records = await this.githubService.listInstallations(orgSlug);
-    return { installations: records };
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Repositories
-// ---------------------------------------------------------------------------
-
-@Controller("v1/orgs/:orgSlug/github/repositories")
-export class GithubRepositoriesController {
-  public constructor(private readonly githubService: GithubService) {}
-
-  @Get()
-  public async list(@Param("orgSlug") orgSlug: string): Promise<unknown> {
-    const records = await this.githubService.listRepositories(orgSlug);
-    return { repositories: records };
-  }
-
-  @Post()
-  @HttpCode(201)
-  public async link(@Param("orgSlug") orgSlug: string, @Body() body: unknown): Promise<unknown> {
-    const input = parseBody<LinkRepositoryInput>(body, ["githubInstallationId", "githubRepoId", "fullName"]);
-    const record = await this.githubService.linkRepository(orgSlug, input);
-    return { repository: record };
-  }
-
-  @Delete(":repoId")
-  @HttpCode(204)
-  public async unlink(@Param("orgSlug") orgSlug: string, @Param("repoId") repoId: string): Promise<void> {
-    await this.githubService.unlinkRepository(orgSlug, repoId);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Branch mappings
-// ---------------------------------------------------------------------------
-
-@Controller("v1/orgs/:orgSlug/github/repositories/:githubRepoId/mappings")
-export class GithubMappingsController {
-  public constructor(private readonly githubService: GithubService) {}
-
-  @Get()
-  public async list(
-    @Param("orgSlug") orgSlug: string,
-    @Param("githubRepoId") githubRepoId: string,
-  ): Promise<unknown> {
-    const records = await this.githubService.listMappings(orgSlug, githubRepoId);
-    return { mappings: records };
-  }
-
-  @Post()
-  @HttpCode(201)
-  public async create(
-    @Param("orgSlug") orgSlug: string,
-    @Param("githubRepoId") githubRepoId: string,
-    @Body() body: unknown,
-  ): Promise<unknown> {
-    const input = parseBody<CreateMappingInput>(body, ["branchName", "specPath", "docId"]);
-    const record = await this.githubService.createMapping(orgSlug, githubRepoId, input);
-    return { mapping: record };
-  }
-
-  @Delete(":mappingId")
-  @HttpCode(204)
-  public async delete(
-    @Param("orgSlug") orgSlug: string,
-    @Param("mappingId") mappingId: string,
-  ): Promise<void> {
-    await this.githubService.deleteMapping(orgSlug, mappingId);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Public GitHub webhook receiver
-// ---------------------------------------------------------------------------
 
 type RawBodyRequest = {
   rawBody: Buffer;
@@ -132,10 +18,11 @@ export class GithubWebhookController {
 
   @Post()
   @HttpCode(200)
-  public async receive(@Req() req: RawBodyRequest): Promise<{ ok: boolean }> {
+  public async receive(@Req() req: RawBodyRequest): Promise<{ readonly ok: boolean; readonly duplicate?: true }> {
     const rawBody: Buffer = req.rawBody ?? Buffer.alloc(0);
     const signature = req.headers["x-hub-signature-256"];
     const event = req.headers["x-github-event"];
+    const deliveryId = req.headers["x-github-delivery"];
 
     if (typeof signature !== "string" || !this.githubService.verifyWebhookSignature(rawBody, signature)) {
       throw new HttpException(
@@ -154,6 +41,26 @@ export class GithubWebhookController {
       );
     }
 
+    if (typeof deliveryId !== "string" || deliveryId.trim() === "" || typeof event !== "string") {
+      throw new HttpException(
+        { error: { code: "bad_request", message: "Missing X-GitHub-Delivery or X-GitHub-Event header", requestId: requestId(), details: {} } },
+        400,
+      );
+    }
+    // A signed body can be captured and resent; GitHub's delivery GUID makes each accepted delivery single-use.
+    if (!(await this.githubService.claimWebhookDelivery(deliveryId, event))) {
+      return { ok: true, duplicate: true };
+    }
+    try {
+      await this.dispatch(event, payload);
+    } catch (error) {
+      await this.githubService.releaseWebhookDelivery(deliveryId);
+      throw error;
+    }
+    return { ok: true };
+  }
+
+  private async dispatch(event: string, payload: unknown): Promise<void> {
     if (event === "push") {
       const pushPayload = payload as PushWebhookPayload;
       const jobData: GithubJobData = { type: "push", payload: pushPayload };
@@ -168,8 +75,6 @@ export class GithubWebhookController {
     } else if (event === "installation") {
       await this.handleInstallationEvent(payload);
     }
-
-    return { ok: true };
   }
 
   private async handleInstallationEvent(payload: unknown): Promise<void> {
@@ -196,36 +101,4 @@ export class GithubWebhookController {
       console.info(`[GithubWebhookController] Installation ${installationId} created for account ${accountName}`);
     }
   }
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function parseBody<T>(body: unknown, fields: readonly string[]): T {
-  if (body === null || typeof body !== "object") {
-    throw new HttpException(
-      { error: { code: "bad_request", message: "Request body must be a JSON object", requestId: requestId(), details: {} } },
-      400,
-    );
-  }
-
-  const record = body as Record<string, unknown>;
-  for (const field of fields) {
-    if (record[field] === undefined || record[field] === null) {
-      throw new HttpException(
-        {
-          error: {
-            code: "bad_request",
-            message: `Missing required field: ${field}`,
-            requestId: requestId(),
-            details: {},
-          },
-        },
-        400,
-      );
-    }
-  }
-
-  return body as T;
 }

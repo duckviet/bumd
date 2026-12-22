@@ -2,12 +2,18 @@ import { Queue, type JobsOptions } from "bullmq";
 import type { DeployJobData, DeployJobRecord } from "./deploy-types.js";
 import type { DeployQueue } from "./deploy-ports.js";
 import { DEPLOY_QUEUE_NAME } from "./bullmq-deploy-worker.js";
+import { logBullMqErrors } from "../queue/bullmq-errors.js";
 
 export class BullMqDeployQueue implements DeployQueue {
   private readonly queue: Queue<DeployJobData>;
 
   public constructor(connection: ConstructorParameters<typeof Queue<DeployJobData>>[1]) {
-    this.queue = new Queue<DeployJobData>(DEPLOY_QUEUE_NAME, connection);
+    this.queue = logBullMqErrors(new Queue<DeployJobData>(DEPLOY_QUEUE_NAME, connection), DEPLOY_QUEUE_NAME);
+  }
+
+  // Nest calls this for factory-provided instances too; an open Queue keeps a Redis socket alive past shutdown.
+  public async onModuleDestroy(): Promise<void> {
+    await this.queue.close();
   }
 
   public async enqueueDeploy(data: DeployJobData): Promise<DeployJobRecord> {

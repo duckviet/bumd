@@ -341,15 +341,15 @@ The frontend has no PostgreSQL client or `DATABASE_URL` contract.
 
 ### Organizations
 
-The following organization routes are the intended public contract, but `GET /v1/orgs` and `POST /v1/orgs` are not currently implemented as complete production routes.
+Both routes require a dashboard session; API tokens are already bound to one organization and get `401`.
 
 `GET /v1/orgs`
 
-Returns organizations visible to the authenticated user.
+Returns `{ organizations: [{ organizationSlug, role }] }` for the signed-in user's memberships.
 
 `POST /v1/orgs`
 
-Creates an organization for an authenticated user and assigns the creator as owner.
+Body `{ name, slug }` (slug: lowercase letters, digits and single dashes, 2–64 chars). Creates the organization and the creator's `owner` membership in one transaction and returns `201 { organizationSlug, role: "owner" }`. Malformed input returns `400 validation_failed`; a taken slug returns `409 duplicate_resource`.
 
 ### Docs
 
@@ -618,7 +618,7 @@ Run routes:
 
 Creation and update bodies are schema-parsed. Workflow updates use optimistic revisions and return `WORKFLOW_CONFLICT` on stale state. Workflow and run lists implement cursor-shaped responses, although malformed pagination and boundary behavior require stronger tests.
 
-Authorization is not yet at the intended final state: the routes accept dashboard or API-token principals, but `docs:test` scope and the complete role matrix are not consistently enforced. Environment deletion also needs doc/branch scoping in addition to organization scoping. These are open security items.
+Authorization: every test-workflow route requires the `docs:test` scope (dashboard sessions carry it). All roles may read; `guest` cannot create, update, delete or run workflows; environment create/update/delete require `owner` or `admin`. Environment update and delete are scoped by organization, doc and branch, so an id from another doc returns 404.
 
 ## Test Workflow Definition Version 2
 
@@ -664,7 +664,7 @@ Jobs use queue `test-workflow-runs`, deterministic job id `test-workflow-{runId}
 
 Secret substitutions and sensitive headers are redacted from stored request, response, input, assertion, export, and error data. Only request and response bodies pass through the current 64 KiB truncation helper. Inputs, assertions, and exports are redacted but otherwise unbounded; bounding them remains open work. API run detail exposes sanitized metadata, an environment descriptor, step phase, and redacted inputs.
 
-Operational gaps: without `REDIS_URL`, the dispatcher currently returns without executing despite logging a synchronous-background fallback; run throttling is process-local and does not set the planned `Retry-After`; durable audit storage is absent; and reaper, pagination, rate-limit, and truncation behavior need additional production-facing tests.
+Without `REDIS_URL`, `POST .../runs` returns `503 QUEUE_UNAVAILABLE` before creating a run, and a run whose enqueue fails is marked `failed` with that code, so no run is left `queued`. Operational gaps: run throttling is process-local and does not set the planned `Retry-After`; durable audit storage is absent; and reaper, pagination, rate-limit, and truncation behavior need additional production-facing tests.
 
 ## Async Deploy Flow
 

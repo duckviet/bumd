@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import pg from "pg";
-import { createTestServer, createApiToken } from "./test-helper.mjs";
+import { createTestServer, registerDashboardOwner } from "./test-helper.mjs";
 
 const { Pool } = pg;
 
@@ -18,54 +18,59 @@ function signPayload(payload, secret) {
   return { body, signature: `sha256=${sig}` };
 }
 
-async function seedGithubInstallation(pool, githubInstallationId) {
+async function seedGithubInstallation(pool, organizationId, githubInstallationId) {
   await pool.query(
     `INSERT INTO "GithubInstallation" (id, "organizationId", "githubInstallationId", "accountName", "createdAt", "updatedAt")
-     VALUES ($1, 'org_acme', $2, 'octo', NOW(), NOW())
+     VALUES ($1, $2, $3, 'octo', NOW(), NOW())
      ON CONFLICT ("githubInstallationId") DO NOTHING`,
-    [`ghinst_${githubInstallationId}`, githubInstallationId],
+    [`ghinst_${githubInstallationId}`, organizationId, githubInstallationId],
   );
 }
 
+async function seedDoc(pool, organizationId, slug) {
+  const id = `doc_${slug}_${Date.now()}`;
+  await pool.query(
+    `INSERT INTO "Doc" (id, "organizationId", slug, name, visibility, "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, $3, 'private', NOW(), NOW())`,
+    [id, organizationId, slug],
+  );
+  return id;
+}
+
+function uniqueId(prefix) {
+  return `${prefix}_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
 // ---------------------------------------------------------------------------
-// 1. Repository linking, unlinking and branch mapping CRUD
+// 1. Repository linking, unlinking and branch mapping CRUD (dashboard session routes)
 // ---------------------------------------------------------------------------
 
 test("GitHub integration: repository link, list, and unlink", async () => {
   const pool = new Pool({ connectionString: DATABASE_URL });
   const harness = await createTestServer();
   try {
-    // Link a repository
-    await seedGithubInstallation(pool, "inst_001");
+    const owner = await registerDashboardOwner(harness, "gh-link");
+    const installationId = uniqueId("inst");
+    const githubRepoId = uniqueId("repo");
+    await seedGithubInstallation(pool, owner.orgId, installationId);
+    const base = `/v1/dashboard/orgs/${owner.orgSlug}/github/repositories`;
 
     const linkRes = await harness.inject({
       method: "POST",
-      url: "/v1/orgs/acme/github/repositories",
-      payload: {
-        githubInstallationId: "inst_001",
-        githubRepoId: "123456",
-        fullName: "octo/payments",
-      },
+      url: base,
+      headers: owner.headers,
+      payload: { githubInstallationId: installationId, githubRepoId, fullName: "octo/payments" },
     });
     assert.equal(linkRes.statusCode, 201, linkRes.payload);
     const linked = JSON.parse(linkRes.payload);
-    assert.equal(linked.repository.fullName, "octo/payments");
-    assert.equal(linked.repository.organizationId, "org_acme");
+    assert.equal(linked.fullName, "octo/payments");
+    assert.equal(linked.organizationId, owner.orgId);
 
-    // List repositories
-    const listRes = await harness.inject({
-      method: "GET",
-      url: "/v1/orgs/acme/github/repositories",
-    });
+    const listRes = await harness.inject({ method: "GET", url: base, headers: owner.headers });
     assert.equal(listRes.statusCode, 200, listRes.payload);
-    const list = JSON.parse(listRes.payload);
-    assert.ok(list.repositories.some((r) => r.fullName === "octo/payments"));
+    assert.ok(JSON.parse(listRes.payload).repositories.some((r) => r.githubRepoId === githubRepoId));
 
-    // Unlink repository
-    const unlinkRes = await harness.inject({
-      method: "DELETE",
-      url: `/v1/orgs/acme/github/repositories/${linked.repository.id}`,
-    });
+    const unlinkRes = await harness.inject({ method: "DELETE", url: `${base}/${linked.id}`, headers: owner.headers });
     assert.equal(unlinkRes.statusCode, 204, unlinkRes.payload);
   } finally {
     await pool.end();
@@ -77,50 +82,36 @@ test("GitHub integration: branch mapping CRUD", async () => {
   const pool = new Pool({ connectionString: DATABASE_URL });
   const harness = await createTestServer();
   try {
-    // Setup: Link a repository
-    await seedGithubInstallation(pool, "inst_002");
-
+    const owner = await registerDashboardOwner(harness, "gh-map");
+    const installationId = uniqueId("inst");
+    const githubRepoId = uniqueId("repo");
+    await seedGithubInstallation(pool, owner.orgId, installationId);
+    const docId = await seedDoc(pool, owner.orgId, "catalog");
+    const base = `/v1/dashboard/orgs/${owner.orgSlug}/github`;
     const linkRes = await harness.inject({
       method: "POST",
-      url: "/v1/orgs/acme/github/repositories",
-      payload: {
-        githubInstallationId: "inst_002",
-        githubRepoId: "234567",
-        fullName: "octo/catalog",
-      },
+      url: `${base}/repositories`,
+      headers: owner.headers,
+      payload: { githubInstallationId: installationId, githubRepoId, fullName: "octo/catalog" },
     });
     assert.equal(linkRes.statusCode, 201, linkRes.payload);
-    const githubRepoId = "234567";
 
-    // Create a mapping
     const createRes = await harness.inject({
       method: "POST",
-      url: `/v1/orgs/acme/github/repositories/${githubRepoId}/mappings`,
-      payload: {
-        branchName: "main",
-        specPath: "openapi/catalog.yaml",
-        docId: "doc_payments",
-      },
+      url: `${base}/repositories/${githubRepoId}/mappings`,
+      headers: owner.headers,
+      payload: { branchName: "main", specPath: "openapi/catalog.yaml", docId },
     });
     assert.equal(createRes.statusCode, 201, createRes.payload);
     const created = JSON.parse(createRes.payload);
-    assert.equal(created.mapping.branchName, "main");
-    assert.equal(created.mapping.specPath, "openapi/catalog.yaml");
+    assert.equal(created.branchName, "main");
+    assert.equal(created.specPath, "openapi/catalog.yaml");
 
-    // List mappings
-    const listRes = await harness.inject({
-      method: "GET",
-      url: `/v1/orgs/acme/github/repositories/${githubRepoId}/mappings`,
-    });
+    const listRes = await harness.inject({ method: "GET", url: `${base}/docs/${docId}/mappings`, headers: owner.headers });
     assert.equal(listRes.statusCode, 200, listRes.payload);
-    const listBody = JSON.parse(listRes.payload);
-    assert.ok(listBody.mappings.length > 0);
+    assert.ok(JSON.parse(listRes.payload).mappings.some((m) => m.id === created.id));
 
-    // Delete mapping
-    const deleteRes = await harness.inject({
-      method: "DELETE",
-      url: `/v1/orgs/acme/github/repositories/${githubRepoId}/mappings/${created.mapping.id}`,
-    });
+    const deleteRes = await harness.inject({ method: "DELETE", url: `${base}/mappings/${created.id}`, headers: owner.headers });
     assert.equal(deleteRes.statusCode, 204, deleteRes.payload);
   } finally {
     await pool.end();
@@ -150,6 +141,7 @@ test("GitHub webhook receiver: valid signature processes event", async () => {
       url: "/v1/github/webhooks",
       headers: {
         "x-github-event": "push",
+        "x-github-delivery": randomUUID(),
         "x-hub-signature-256": signature,
         "content-type": "application/json",
       },
@@ -176,6 +168,7 @@ test("GitHub webhook receiver: invalid signature returns 401", async () => {
       url: "/v1/github/webhooks",
       headers: {
         "x-github-event": "push",
+        "x-github-delivery": randomUUID(),
         "x-hub-signature-256": "sha256=invalidsignature",
         "content-type": "application/json",
       },
@@ -207,6 +200,7 @@ test("GitHub webhook receiver: replay/adversarial - tampered body returns 401", 
       url: "/v1/github/webhooks",
       headers: {
         "x-github-event": "push",
+        "x-github-delivery": randomUUID(),
         "x-hub-signature-256": signature, // valid signature for ORIGINAL body
         "content-type": "application/json",
       },
@@ -223,33 +217,114 @@ test("GitHub webhook receiver: replay/adversarial - tampered body returns 401", 
 // 3. Tenant isolation: cross-org repository access blocked
 // ---------------------------------------------------------------------------
 
-test("GitHub integration: tenant isolation - cannot access other org repositories", async () => {
+test("GitHub integration: legacy unauthenticated organization routes are gone", async () => {
+  const harness = await createTestServer();
+  try {
+    for (const [method, url] of [
+      ["GET", "/v1/orgs/acme/github/installations"],
+      ["GET", "/v1/orgs/acme/github/repositories"],
+      ["POST", "/v1/orgs/acme/github/repositories"],
+      ["DELETE", "/v1/orgs/acme/github/repositories/any"],
+      ["POST", "/v1/orgs/acme/github/repositories/1/mappings"],
+    ]) {
+      const response = await harness.inject({ method, url, payload: method === "POST" ? {} : undefined });
+      assert.equal(response.statusCode, 404, `${method} ${url} must not be routable`);
+    }
+    const anonymous = await harness.inject({ method: "GET", url: "/v1/dashboard/orgs/acme/github/repositories" });
+    assert.equal(anonymous.statusCode, 401);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("GitHub integration: tenant isolation blocks cross-organization reads and writes", async () => {
   const pool = new Pool({ connectionString: DATABASE_URL });
   const harness = await createTestServer();
   try {
-    // Link a repository to 'acme' org
-    await seedGithubInstallation(pool, "inst_003");
+    const victim = await registerDashboardOwner(harness, "gh-victim");
+    const attacker = await registerDashboardOwner(harness, "gh-attacker");
+    const victimInstallation = uniqueId("inst");
+    const attackerInstallation = uniqueId("inst");
+    const victimRepo = uniqueId("repo");
+    await seedGithubInstallation(pool, victim.orgId, victimInstallation);
+    await seedGithubInstallation(pool, attacker.orgId, attackerInstallation);
+    const victimDoc = await seedDoc(pool, victim.orgId, "private-api");
+    const attackerDoc = await seedDoc(pool, attacker.orgId, "own-api");
+    const victimBase = `/v1/dashboard/orgs/${victim.orgSlug}/github`;
+    const attackerBase = `/v1/dashboard/orgs/${attacker.orgSlug}/github`;
 
-    const linkRes = await harness.inject({
+    const linked = await harness.inject({
       method: "POST",
-      url: "/v1/orgs/acme/github/repositories",
-      payload: {
-        githubInstallationId: "inst_003",
-        githubRepoId: "345678",
-        fullName: "acme/private-repo",
-      },
+      url: `${victimBase}/repositories`,
+      headers: victim.headers,
+      payload: { githubInstallationId: victimInstallation, githubRepoId: victimRepo, fullName: "victim/private-repo" },
     });
-    assert.equal(linkRes.statusCode, 201, linkRes.payload);
+    assert.equal(linked.statusCode, 201, linked.payload);
+    const mapping = await harness.inject({
+      method: "POST",
+      url: `${victimBase}/repositories/${victimRepo}/mappings`,
+      headers: victim.headers,
+      payload: { branchName: "main", specPath: "openapi.yaml", docId: victimDoc },
+    });
+    assert.equal(mapping.statusCode, 201, mapping.payload);
 
-    // List repositories for another org - should return empty (tenant scoped)
-    const listOtherRes = await harness.inject({
-      method: "GET",
-      url: "/v1/orgs/other/github/repositories",
+    // Membership: another org's dashboard routes are invisible.
+    const foreignList = await harness.inject({ method: "GET", url: `${victimBase}/repositories`, headers: attacker.headers });
+    assert.equal(foreignList.statusCode, 404);
+
+    // Attacker cannot link through the victim's installation, nor take over or rename the victim's repository.
+    const borrowedInstallation = await harness.inject({
+      method: "POST",
+      url: `${attackerBase}/repositories`,
+      headers: attacker.headers,
+      payload: { githubInstallationId: victimInstallation, githubRepoId: uniqueId("repo"), fullName: "attacker/x" },
     });
-    assert.equal(listOtherRes.statusCode, 200, listOtherRes.payload);
-    const otherBody = JSON.parse(listOtherRes.payload);
-    const found = otherBody.repositories.find((r) => r.githubRepoId === "345678");
-    assert.equal(found, undefined, "Cross-org repository must not be visible");
+    assert.equal(borrowedInstallation.statusCode, 404, borrowedInstallation.payload);
+    const takeover = await harness.inject({
+      method: "POST",
+      url: `${attackerBase}/repositories`,
+      headers: attacker.headers,
+      payload: { githubInstallationId: attackerInstallation, githubRepoId: victimRepo, fullName: "attacker/renamed" },
+    });
+    assert.equal(takeover.statusCode, 404, takeover.payload);
+
+    // Attacker cannot map the victim's repository, point a mapping at the victim's doc, or overwrite the victim's mapping.
+    const overwrite = await harness.inject({
+      method: "POST",
+      url: `${attackerBase}/repositories/${victimRepo}/mappings`,
+      headers: attacker.headers,
+      payload: { branchName: "main", specPath: "openapi.yaml", docId: attackerDoc },
+    });
+    assert.equal(overwrite.statusCode, 404, overwrite.payload);
+    const attackerRepo = uniqueId("repo");
+    const ownRepo = await harness.inject({
+      method: "POST",
+      url: `${attackerBase}/repositories`,
+      headers: attacker.headers,
+      payload: { githubInstallationId: attackerInstallation, githubRepoId: attackerRepo, fullName: "attacker/own" },
+    });
+    assert.equal(ownRepo.statusCode, 201, ownRepo.payload);
+    const foreignDoc = await harness.inject({
+      method: "POST",
+      url: `${attackerBase}/repositories/${attackerRepo}/mappings`,
+      headers: attacker.headers,
+      payload: { branchName: "main", specPath: "openapi.yaml", docId: victimDoc },
+    });
+    assert.equal(foreignDoc.statusCode, 404, foreignDoc.payload);
+    const foreignAssign = await harness.inject({
+      method: "PATCH",
+      url: `${attackerBase}/repositories/${JSON.parse(ownRepo.payload).id}`,
+      headers: attacker.headers,
+      payload: { docId: victimDoc },
+    });
+    assert.equal(foreignAssign.statusCode, 404, foreignAssign.payload);
+
+    const rows = await pool.query(
+      `SELECT r."fullName", r."organizationId", m."docId" FROM "GithubRepository" r
+       JOIN "GithubRepoBranchMapping" m ON m."githubRepoId" = r."githubRepoId" WHERE r."githubRepoId" = $1`,
+      [victimRepo],
+    );
+    assert.deepEqual(rows.rows, [{ fullName: "victim/private-repo", organizationId: victim.orgId, docId: victimDoc }]);
   } finally {
     await pool.end();
     await harness.close();
@@ -278,6 +353,7 @@ test("GitHub webhook receiver: push event enqueues job with correct type and pay
       url: "/v1/github/webhooks",
       headers: {
         "x-github-event": "push",
+        "x-github-delivery": randomUUID(),
         "x-hub-signature-256": signature,
         "content-type": "application/json",
       },
@@ -315,6 +391,7 @@ test("GitHub webhook receiver: pull_request closed action is silently ignored", 
       url: "/v1/github/webhooks",
       headers: {
         "x-github-event": "pull_request",
+        "x-github-delivery": randomUUID(),
         "x-hub-signature-256": signature,
         "content-type": "application/json",
       },
@@ -323,6 +400,69 @@ test("GitHub webhook receiver: pull_request closed action is silently ignored", 
     assert.equal(res.statusCode, 200, res.payload);
     assert.equal(JSON.parse(res.payload).ok, true);
   } finally {
+    await harness.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 6. Fail-closed secret and replay protection
+// ---------------------------------------------------------------------------
+
+async function githubQueue(harness) {
+  const { GITHUB_QUEUE } = await import("../apps/backend/dist/github/github-queue.js");
+  return harness.app.get(GITHUB_QUEUE);
+}
+
+function pushDelivery(deliveryId, secret = "test_webhook_secret_not_real") {
+  const { body, signature } = signPayload(
+    { ref: "refs/heads/main", repository: { id: 424242, full_name: "octo/replay" }, installation: { id: 1 }, after: deliveryId },
+    secret,
+  );
+  return {
+    method: "POST",
+    url: "/v1/github/webhooks",
+    headers: { "x-github-event": "push", "x-github-delivery": deliveryId, "x-hub-signature-256": signature, "content-type": "application/json" },
+    payload: body,
+  };
+}
+
+test("GitHub webhook receiver: missing secret rejects every delivery", async () => {
+  delete process.env["GITHUB_WEBHOOK_SECRET"];
+  const harness = await createTestServer();
+  try {
+    const response = await harness.inject(pushDelivery(randomUUID()));
+    assert.equal(response.statusCode, 401, response.payload);
+    assert.equal(await (await githubQueue(harness)).drainOne(), undefined);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("GitHub webhook receiver: push enqueues once and a replayed delivery is ignored", async () => {
+  process.env["GITHUB_WEBHOOK_SECRET"] = "test_webhook_secret_not_real";
+  const harness = await createTestServer();
+  try {
+    const queue = await githubQueue(harness);
+    const deliveryId = randomUUID();
+    const first = await harness.inject(pushDelivery(deliveryId));
+    assert.equal(first.statusCode, 200, first.payload);
+    assert.deepEqual(JSON.parse(first.payload), { ok: true });
+    const job = await queue.drainOne();
+    assert.equal(job?.type, "push");
+    assert.equal(job?.payload.after, deliveryId);
+
+    const replay = await harness.inject(pushDelivery(deliveryId));
+    assert.equal(replay.statusCode, 200, replay.payload);
+    assert.deepEqual(JSON.parse(replay.payload), { ok: true, duplicate: true });
+    assert.equal(await queue.drainOne(), undefined, "a replayed delivery must not enqueue again");
+
+    const missingDelivery = pushDelivery(randomUUID());
+    delete missingDelivery.headers["x-github-delivery"];
+    const rejected = await harness.inject(missingDelivery);
+    assert.equal(rejected.statusCode, 400, rejected.payload);
+    assert.equal(await queue.drainOne(), undefined);
+  } finally {
+    delete process.env["GITHUB_WEBHOOK_SECRET"];
     await harness.close();
   }
 });

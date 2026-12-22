@@ -68,5 +68,5 @@ outputs:
   comment_id:
     description: Pull request comment id
 runs:
-  using: node20
+  using: node24
   main: dist/index.js

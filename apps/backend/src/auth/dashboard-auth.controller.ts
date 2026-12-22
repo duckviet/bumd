@@ -138,7 +138,7 @@ function parseGithub(body: unknown): string {
   return parsed.data.githubAccessToken;
 }
 
-function principalFrom(request: DashboardSessionRequest): DashboardPrincipal {
+export function principalFrom(request: DashboardSessionRequest): DashboardPrincipal {
   const principal = request.dashboardPrincipal;
   if (principal === undefined) {
     throw dashboardAuthHttpException({ code: "unauthorized", message: "Missing or invalid dashboard session", statusCode: 401 });

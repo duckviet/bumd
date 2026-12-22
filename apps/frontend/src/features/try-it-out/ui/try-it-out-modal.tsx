@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "@/shared/ui/use-focus-trap";
 import { type ApiOperation, type KeyValueRow, createTryItOutDraft } from "@/entities/openapi";
-import { type TryItOutResponse } from "@/shared/api/portal-client";
+import type { TryItOutResponse } from "@/shared/api/portal-client";
 import { MethodBadge } from "@/shared/ui/portal-primitives";
 import { resolvePath, rowsToRecord } from "@/shared/api/try-it-out-helpers";
 import { type TryItOutModalProps } from "@/features/try-it-out/model/types";
@@ -106,15 +107,8 @@ function TryItOutModalContent({
   const [isSending, setIsSending] = useState(false);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, onClose);
 
   const resolvedPath = useMemo(() => {
     const paramsMap = rowsToRecord(pathParams);
@@ -305,7 +299,7 @@ function TryItOutModalContent({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-carbon/40 px-4 py-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-carbon/40 px-4 py-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={dialogRef} tabIndex={-1}>
       <div className="relative grid h-[calc(100dvh-32px)] lg:h-[min(760px,calc(100dvh-48px))] w-full max-w-[1160px] overflow-hidden rounded-xl border border-chalk bg-white shadow-2xl shadow-carbon/20 grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)_440px]">
         
         <button

@@ -103,11 +103,11 @@ Khi có `REDIS_URL`, deploy, webhook và test-workflow BullMQ workers được b
 
 - manual server tự xử lý deploy queue và GitHub integration queue in-memory trong cùng tiến trình;
 - webhook queue có thể fallback in-memory nhưng manual server không cấu hình consumer tự động cho queue đó;
-- test-workflow dispatcher ghi log rằng workflow sẽ chạy “synchronously in background”, nhưng hiện không gọi runner và run vẫn ở `queued` (gap theo dõi: `WF-RUN-007`).
+- tạo test-workflow run trả `503 QUEUE_UNAVAILABLE` (không tạo run nào bị kẹt ở `queued`).
 
 Vì vậy không dùng cấu hình thiếu Redis để chứng minh worker lifecycle hoàn chỉnh.
 
-Hiện repo chưa có production server entry point, worker-only start script, hoặc endpoint `/health`. Vì vậy `manual-server-ready` chỉ xác nhận tiến trình development đã bind port, không phải production readiness. Kiểm tra an toàn:
+`manual-server-ready` chỉ xác nhận tiến trình development đã bind port; production dùng `node apps/backend/dist/main.js` (xem phần **Triển khai production** bên dưới). Kiểm tra an toàn:
 
 ```bash
 # 401 là kết quả dự kiến khi không có dashboard session; nó chỉ xác nhận HTTP listener phản hồi.
@@ -168,6 +168,42 @@ CLI cũng có GitHub device flow. Bản build hiện tại dùng tên lệnh ocl
 - [Cấu hình GitHub Actions OIDC](docs/guides/oidc-setup.md)
 
 OIDC hiện phải được bật rõ bằng `auth_mode: oidc` và workflow phải cấp `permissions: id-token: write`. Authorization mapping hiện đến từ biến `GITHUB_OIDC_AUTHORIZATIONS`, chưa có Prisma mapping/audit model. Xem phần giới hạn trong guide trước khi dùng ngoài môi trường thử nghiệm.
+
+## 🚢 Triển khai production
+
+Backend production chạy `apps/backend/dist/main.js` (API và các BullMQ worker trong cùng tiến trình). Nó **từ chối khởi động** và in tên biến bị thiếu (không in giá trị) nếu cấu hình không đủ, để tránh tình trạng deploy kẹt ở `queued` hoặc secret rơi về giá trị test.
+
+| Biến | Bắt buộc | Ghi chú |
+|---|---|---|
+| `DATABASE_URL` | ✅ | PostgreSQL. Chạy migration trước khi khởi động. |
+| `REDIS_URL` | ✅ | Thiếu thì job deploy/webhook/test-run không bao giờ được xử lý. |
+| `DASHBOARD_AUTH_SECRET` | ✅ | ≥ 32 ký tự (hoặc dùng `AUTH_SECRET`). |
+| `WEBHOOK_SECRETS_KEY` | ✅ | ≥ 32 ký tự (hoặc `AUTH_SECRET`); khoá mã hoá webhook secret. Đổi khoá sẽ làm các secret đã lưu không giải mã được. |
+| `GITHUB_WEBHOOK_SECRET` | khi dùng GitHub App | Thiếu thì mọi webhook GitHub bị từ chối (401). Webhook trùng `x-github-delivery` được bỏ qua. |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` | khi dùng GitHub App | |
+| `BUMD_MEILISEARCH_URL`, `BUMD_MEILISEARCH_API_KEY` | không | Thiếu thì tìm kiếm dùng index in-memory, mất khi restart. |
+| `CDN_*` | không | Lưu artifact lên R2/S3. |
+| `PORT`, `HOST` | không | Mặc định `3100`, `0.0.0.0`. |
+
+Frontend cần `AUTH_SECRET` (≥ 32 ký tự, giống backend nếu dùng chung) và `BUMD_BACKEND_URL` trỏ tới backend.
+
+`GET /health` trả `200 {"status":"ok"}` khi kết nối được database, `503` khi không.
+
+### Docker
+
+```bash
+docker build --target backend -t bumd-backend .
+docker build --target frontend -t bumd-frontend .
+
+# Migration (append-only), chạy trước mỗi lần release:
+docker run --rm -e DATABASE_URL bumd-backend \
+  pnpm exec prisma migrate deploy --schema apps/backend/prisma/schema.prisma
+
+docker run -p 3100:3100 -e DATABASE_URL -e REDIS_URL -e DASHBOARD_AUTH_SECRET -e WEBHOOK_SECRETS_KEY bumd-backend
+docker run -p 3000:3000 -e AUTH_SECRET -e BUMD_BACKEND_URL=http://backend:3100 bumd-frontend
+```
+
+> ⚠️ Migration `20260605030000_insert_mock_data` tạo dữ liệu mẫu (org `acme`, `other`) trong mọi database, kể cả production. Xoá các org đó sau lần migrate đầu nếu không cần.
 
 ---
 

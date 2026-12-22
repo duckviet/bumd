@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { parseOpenApiDocument } from "@/entities/openapi";
-import { fetchLatestReadyVersion, fetchPortalDoc } from "@/shared/api/portal-client";
+import { fetchLatestReadyVersion, fetchPortalDocForViewer } from "@/shared/api/portal-client";
 import { hasPortalAccess } from "@/shared/auth/session";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { DocRenderer } from "@/widgets/doc-renderer";
@@ -14,7 +14,7 @@ type PageProps = {
 
 export async function DocPortalPage({ params }: PageProps): Promise<React.ReactElement> {
   const { org, doc } = await params;
-  const portalDoc = await fetchPortalDoc({ orgSlug: org, docSlug: doc });
+  const portalDoc = await fetchPortalDocForViewer({ orgSlug: org, docSlug: doc }, `/${org}/${doc}`);
   if (portalDoc.visibility === "private" && !(await hasPortalAccess(org))) {
     redirect("/login");
   }

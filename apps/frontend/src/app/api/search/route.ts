@@ -9,7 +9,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const branchSlug = searchParams.get("branchSlug") ?? undefined;
   const versionId = searchParams.get("versionId") ?? undefined;
   const forwarded = request.headers.get("authorization") ?? undefined;
-  const apiToken = process.env["BUMD_BACKEND_API_TOKEN"] ?? tokenFromAuthorization(forwarded);
+  // Only the caller's own credential is forwarded; a shared server token would open private docs to anyone.
+  const apiToken = tokenFromAuthorization(forwarded);
   const result = await searchPortalDoc({
     orgSlug,
     docSlug,

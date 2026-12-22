@@ -12,7 +12,7 @@ function readBackendSource(relativePath) {
 
 test("BullMQ custom job IDs use deterministic colon-free formats", () => {
   const deployQueueSource = readBackendSource("versions/bullmq-deploy-queue.ts");
-  const workflowRunsSource = readBackendSource("test-workflows/test-workflow-runs.service.ts");
+  const workflowRunsSource = readBackendSource("test-workflows/test-workflow-run-dispatcher.ts");
   const webhookQueueSource = readBackendSource("webhooks/bullmq-webhook-queue.ts");
 
   assert.match(deployQueueSource, /jobId: `version-\$\{data\.versionId\}-parse`/u);

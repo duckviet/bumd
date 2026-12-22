@@ -57,6 +57,7 @@ export const TestWorkflowErrorCode = {
   WorkerInterrupted: "WORKER_INTERRUPTED",
   RunFailed: "RUN_FAILED",
   RunAlreadyTerminal: "RUN_ALREADY_TERMINAL",
+  QueueUnavailable: "QUEUE_UNAVAILABLE",
   InternalError: "INTERNAL_ERROR",
 } as const;
 

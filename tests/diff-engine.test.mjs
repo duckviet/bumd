@@ -43,8 +43,10 @@ test("diff engine classifies removed endpoints, type changes, and required param
   const output = JSON.parse(result.stdout);
   assert.equal(output.classification, "breaking");
   assert.equal(output.hasBreaking, true);
-  assert.match(output.markdown, /Breaking changes/u);
-  assert.match(output.markdown, /Changed operations/u);
+  assert.ok(output.markdown.startsWith("## Breaking changes"), output.markdown);
+  const bullets = output.markdown.split("\n").filter((line) => line.startsWith("- "));
+  assert.ok(bullets.length > 0);
+  assert.equal(new Set(bullets).size, bullets.length, "each change is listed once");
   assert.ok(Array.isArray(output.diffJson.changes));
 });
 

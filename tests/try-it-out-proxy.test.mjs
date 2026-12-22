@@ -88,7 +88,7 @@ async function issueToken(harness) {
     organizationId: "acme",
     name: "ci",
     role: "member",
-    scopes: ["docs:deploy"],
+    scopes: ["docs:deploy", "docs:read"],
   });
   return token.token;
 }
@@ -172,6 +172,8 @@ test("proxy forwards only to spec-declared server host", async () => {
       const response = await harness.inject({
         method: "POST",
         url: `/v1/orgs/acme/docs/payments/branches/main/versions/${versionId}/try-it-out`,
+        // acme/payments may be private (the portal guard applies); send a docs:read credential.
+        headers: { Authorization: `Token ${token}` },
         payload: {
           serverUrl: upstream.baseUrl,
           method: "GET",
@@ -225,6 +227,8 @@ test("proxy rejects localhost private and metadata hosts", async () => {
       const response = await harness.inject({
         method: "POST",
         url: `/v1/orgs/acme/docs/payments/branches/main/versions/${versionId}/try-it-out`,
+        // acme/payments may be private (the portal guard applies); send a docs:read credential.
+        headers: { Authorization: `Token ${token}` },
         payload: {
           serverUrl,
           method: "GET",
@@ -270,6 +274,8 @@ test("proxy does not follow upstream redirects to forbidden hosts", async () => 
       const response = await harness.inject({
         method: "POST",
         url: `/v1/orgs/acme/docs/payments/branches/main/versions/${versionId}/try-it-out`,
+        // acme/payments may be private (the portal guard applies); send a docs:read credential.
+        headers: { Authorization: `Token ${token}` },
         payload: {
           serverUrl: upstream.baseUrl,
           method: "GET",

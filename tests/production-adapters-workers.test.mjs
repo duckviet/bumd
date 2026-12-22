@@ -187,12 +187,13 @@ test("SearchController enforces public/private doc visibility and tenant isolati
     });
     assert.equal(pubRes.statusCode, 200);
 
-    // 2. Search private doc without token -> should fail with 401
+    // 2. Search private doc without token -> hidden as a missing doc
     const privRes = await harness.inject({
       method: "GET",
       url: "/v1/orgs/search-test-org/docs/private-doc/search?q=test",
     });
-    assert.equal(privRes.statusCode, 401);
+    assert.equal(privRes.statusCode, 404);
+    assert.equal(JSON.parse(privRes.payload).error.code, "doc_not_found");
   } finally {
     process.env["DEPLOY_STORE"] = "memory";
     await pool.query('DELETE FROM "Doc" WHERE id IN ($1, $2)', [docPublicId, docPrivateId]);

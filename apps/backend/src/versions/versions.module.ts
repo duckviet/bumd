@@ -11,6 +11,7 @@ import { GithubOidcTokenService } from "../auth/github-oidc-token.service.js";
 import { GithubOAuthController } from "../auth/github-oauth.controller.js";
 import { GithubOAuthService } from "../auth/github-oauth.service.js";
 import { DashboardAuthController } from "../auth/dashboard-auth.controller.js";
+import { OrganizationsController } from "../auth/organizations.controller.js";
 import { DashboardAuthService } from "../auth/dashboard-auth.service.js";
 import { DashboardSessionGuard } from "../auth/dashboard-session.guard.js";
 import { GITHUB_OIDC_AUTHORIZATION_STORE, GITHUB_OIDC_VERIFIER } from "../auth/github-oidc-types.js";
@@ -44,6 +45,8 @@ import { createDeployStore } from "./database-deploy-store.js";
 import { BullMqDeployQueue } from "./bullmq-deploy-queue.js";
 import { DeployWorkerBootstrap } from "./deploy-worker-bootstrap.js";
 import { bullMqOptionsFromRedisUrl } from "../webhooks/webhook-queue-provider.js";
+import { DashboardOrApiTokenGuard } from "../auth/dashboard-or-api-token.guard.js";
+import { DocReadAccessGuard } from "../auth/doc-read-access.guard.js";
 
 export function createDeployQueue(inMemoryQueue: InMemoryDeployQueue): DeployQueue {
   const options = bullMqOptionsFromRedisUrl();
@@ -62,6 +65,7 @@ export function createDeployQueue(inMemoryQueue: InMemoryDeployQueue): DeployQue
     GithubOidcTokenController,
     GithubOAuthController,
     DashboardAuthController,
+    OrganizationsController,
     DashboardDeploysController,
     SearchController,
     TryItOutController,
@@ -70,6 +74,8 @@ export function createDeployQueue(inMemoryQueue: InMemoryDeployQueue): DeployQue
     ApiTokenCrypto,
     AdminSessionGuard,
     ApiTokenGuard,
+    DashboardOrApiTokenGuard,
+    DocReadAccessGuard,
     GithubOidcTokenService,
     GithubOAuthService,
     DashboardAuthService,
@@ -104,6 +110,6 @@ export function createDeployQueue(inMemoryQueue: InMemoryDeployQueue): DeployQue
     { provide: WEBHOOK_QUEUE, inject: [InMemoryWebhookQueue], useFactory: createWebhookQueue },
     { provide: WEBHOOK_HTTP_CLIENT, useExisting: KyWebhookHttpClient },
   ],
-  exports: [VersionsWorker, InMemoryDeployQueue, InMemoryDeployStore, InMemoryWebhookQueue, InMemorySearchIndex, WebhookDeliveryWorker, DashboardAuthService, DashboardSessionGuard, DEPLOY_STORE, DEPLOY_QUEUE],
+  exports: [DashboardOrApiTokenGuard, DocReadAccessGuard, VersionsWorker, InMemoryDeployQueue, InMemoryDeployStore, InMemoryWebhookQueue, InMemorySearchIndex, WebhookDeliveryWorker, DashboardAuthService, DashboardSessionGuard, DEPLOY_STORE, DEPLOY_QUEUE],
 })
 export class VersionsModule {}

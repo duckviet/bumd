@@ -152,6 +152,19 @@ export async function dashboardWebhookDeliveries(orgSlug: string, webhookId: str
   return result.deliveries;
 }
 
+export async function dashboardCreateOrganization(body: { readonly name: string; readonly slug: string }): Promise<{ readonly organizationSlug: string }> {
+  const credentials = await dashboardCredentials();
+  if (credentials === null) throw new DashboardManagementError(401);
+  const response = await fetch(new URL("/v1/orgs", backendBaseUrl()), {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${credentials.dashboardAccessCredential}` },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new DashboardManagementError(response.status);
+  return z.object({ organizationSlug: z.string() }).parse(await response.json());
+}
+
 async function request<T>(orgSlug: string, path: string, init: RequestInit, schema: z.ZodType<T>): Promise<T> {
   const response = await authenticatedFetch(orgSlug, path, init);
   if (!response.ok) throw new DashboardManagementError(response.status);

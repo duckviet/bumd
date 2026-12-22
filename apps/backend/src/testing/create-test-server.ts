@@ -60,7 +60,10 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
   const previousApiTokenStore = process.env["API_TOKEN_STORE"];
   const previousApiTokenStoreId = process.env["BUMD_IN_MEMORY_API_TOKEN_STORE_ID"];
   const previousWebhookDeliveryStore = process.env["WEBHOOK_DELIVERY_STORE"];
+  const previousRedisUrl = process.env["REDIS_URL"];
   process.env["DEPLOY_STORE"] = "memory";
+  // Hermetic: with REDIS_URL set, deploy/webhook jobs go to BullMQ and the in-memory queues the harness drains stay empty.
+  delete process.env["REDIS_URL"];
   process.env["API_TOKEN_STORE"] = "memory";
   process.env["BUMD_IN_MEMORY_API_TOKEN_STORE_ID"] = randomUUID();
   process.env["WEBHOOK_DELIVERY_STORE"] = "memory";
@@ -144,6 +147,9 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
         delete process.env["BUMD_IN_MEMORY_API_TOKEN_STORE_ID"];
       } else {
         process.env["BUMD_IN_MEMORY_API_TOKEN_STORE_ID"] = previousApiTokenStoreId;
+      }
+      if (previousRedisUrl !== undefined) {
+        process.env["REDIS_URL"] = previousRedisUrl;
       }
       if (previousWebhookDeliveryStore === undefined) {
         delete process.env["WEBHOOK_DELIVERY_STORE"];

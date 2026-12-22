@@ -1,0 +1,12 @@
+# Never ship local secrets or build state into an image.
+.env
+.env.*
+**/node_modules
+**/dist
+**/.next
+**/*.tsbuildinfo
+.git
+.omo
+.serena
+.claude
+coverage

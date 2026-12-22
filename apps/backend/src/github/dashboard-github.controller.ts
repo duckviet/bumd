@@ -1,9 +1,10 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Req, UseFilters, UseGuards } from "@nestjs/common";
 import { z } from "zod";
 import { DashboardAuthService } from "../auth/dashboard-auth.service.js";
 import { dashboardAuthHttpException } from "../auth/dashboard-auth-errors.js";
 import type { DashboardSessionRequest } from "../auth/dashboard-session-request.js";
 import { DashboardSessionGuard } from "../auth/dashboard-session.guard.js";
+import { GithubNotFoundFilter } from "./github-errors.js";
 import { GithubService } from "./github.service.js";
 import { GITHUB_QUEUE, type GithubQueue } from "./github-queue.js";
 
@@ -15,6 +16,7 @@ const simulationSchema = z.object({ mappingId: z.string().min(1) });
 
 @Controller("v1/dashboard/orgs/:orgSlug/github")
 @UseGuards(DashboardSessionGuard)
+@UseFilters(GithubNotFoundFilter)
 export class DashboardGithubController {
   public constructor(private readonly auth: DashboardAuthService, private readonly github: GithubService, @Inject(GITHUB_QUEUE) private readonly queue: GithubQueue) {}
 

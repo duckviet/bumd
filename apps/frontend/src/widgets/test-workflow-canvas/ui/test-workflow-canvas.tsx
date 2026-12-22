@@ -1,16 +1,21 @@
 "use client";
 
-import { useMemo, useCallback, useState } from "react";
+import { useMemo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ReactFlow,
+  ReactFlowProvider,
   MiniMap,
   Controls,
   Background,
+  applyNodeChanges,
+  useReactFlow,
   type Connection,
   type Edge,
   type Node,
   type NodeMouseHandler,
+  type Viewport,
   type OnNodeDrag,
+  type OnNodesChange,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
@@ -33,14 +38,27 @@ const nodeTypes = {
   endpoint: EndpointNode,
 };
 
+// Centers a freshly dropped node (min width 200px) under the cursor.
+const DROP_OFFSET = { x: 100, y: 20 };
+const DELETE_KEYS = ["Backspace", "Delete"];
+
 type TestWorkflowCanvasProps = {
   readonly store: WorkflowEditorStore;
   readonly operations: readonly PaletteOperation[];
 };
 
-export function TestWorkflowCanvas({ store, operations }: TestWorkflowCanvasProps) {
+export function TestWorkflowCanvas(props: TestWorkflowCanvasProps) {
+  return (
+    <ReactFlowProvider>
+      <WorkflowFlow {...props} />
+    </ReactFlowProvider>
+  );
+}
+
+function WorkflowFlow({ store, operations }: TestWorkflowCanvasProps) {
   const { state, dispatch } = store;
-  const { definition, selectedNodeId, selectedEdgeId, runStatus } = state;
+  const { screenToFlowPosition, fitView, setViewport } = useReactFlow();
+  const { definition, selectedNodeId, selectedEdgeId, runStatus, workflowId } = state;
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
   // React Flow nodes mapping
@@ -49,6 +67,7 @@ export function TestWorkflowCanvas({ store, operations }: TestWorkflowCanvasProp
       id: n.id,
       type: "endpoint",
       position: n.position,
+      selected: selectedNodeId === n.id,
       data: {
         label: n.label,
         method: n.method,
@@ -62,12 +81,48 @@ export function TestWorkflowCanvas({ store, operations }: TestWorkflowCanvasProp
     }));
   }, [definition.nodes, runStatus, operations, selectedNodeId]);
 
+  // React Flow owns positions while a drag is in progress; the store gets the result on drag stop.
+  const [flowNodes, setFlowNodes] = useState<Node[]>(nodes);
+  useEffect(() => {
+    setFlowNodes((current) => {
+      const previousById = new Map(current.map((node) => [node.id, node]));
+      return nodes.map((node) => {
+        const previous = previousById.get(node.id);
+        if (!previous) return node;
+        // Keep measured size and an in-flight drag position so store updates never make nodes jump.
+        return { ...previous, ...node, position: previous.dragging ? previous.position : node.position };
+      });
+    });
+  }, [nodes]);
+
+  // Fit once per loaded workflow after its nodes are measured; never on later drops, so the view does not jump.
+  const fittedWorkflowId = useRef<string | null | undefined>(undefined);
+  const nodesMeasured = flowNodes.length === definition.nodes.length
+    && flowNodes.every((node, index) => node.id === definition.nodes[index]?.id && node.measured?.width !== undefined);
+  useEffect(() => {
+    if (fittedWorkflowId.current === workflowId) return;
+    if (definition.nodes.length > 0 && !nodesMeasured) return;
+    fittedWorkflowId.current = workflowId;
+    const saved = readSavedViewport(workflowId);
+    if (saved !== null) void setViewport(saved);
+    else if (definition.nodes.length > 0) void fitView({ maxZoom: 1, padding: 0.2 });
+  }, [workflowId, definition.nodes.length, nodesMeasured, fitView, setViewport]);
+
+  const onMoveEnd = useCallback((_event: unknown, viewport: Viewport) => {
+    saveViewport(workflowId, viewport);
+  }, [workflowId]);
+
+  const onNodesChange: OnNodesChange = useCallback((changes) => {
+    setFlowNodes((current) => applyNodeChanges(changes, current));
+  }, []);
+
   // React Flow edges mapping
   const edges = useMemo(() => {
     return definition.edges.map((e) => ({
       id: e.id,
       source: e.source,
       target: e.target,
+      selected: selectedEdgeId === e.id,
       animated: runStatus?.steps.find((s) => s.nodeId === e.source)?.status === "succeeded",
       style: {
         stroke: selectedEdgeId === e.id ? "var(--color-signal-orange)" : "var(--color-chalk)",
@@ -79,7 +134,7 @@ export function TestWorkflowCanvas({ store, operations }: TestWorkflowCanvasProp
   // Handle drag over (React Flow drop zone check)
   const onDragOver = useCallback((event: React.DragEvent) => {
     event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
+    event.dataTransfer.dropEffect = "copy";
   }, []);
 
   // Handle drop node onto canvas
@@ -107,13 +162,11 @@ export function TestWorkflowCanvas({ store, operations }: TestWorkflowCanvasProp
           return;
         }
 
-        // Position translation
-        const reactFlowBounds = event.currentTarget.getBoundingClientRect();
-        const position = {
-          x: event.clientX - reactFlowBounds.left - 100,
-          y: event.clientY - reactFlowBounds.top - 30,
-        };
+        // Screen -> flow coordinates so drops land under the cursor at any zoom/pan.
+        const dropPoint = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+        const position = { x: dropPoint.x - DROP_OFFSET.x, y: dropPoint.y - DROP_OFFSET.y };
 
+        setConnectionError(null);
         dispatch({
           type: "ADD_NODE",
           node: {
@@ -136,15 +189,17 @@ export function TestWorkflowCanvas({ store, operations }: TestWorkflowCanvasProp
         setConnectionError("That endpoint could not be added. Drag it from the endpoint palette again.");
       }
     },
-    [dispatch, operations],
+    [dispatch, operations, screenToFlowPosition],
   );
 
-  // Sync node position dragging
+  // Commit final positions of every dragged node (multi-selection drags move several).
   const onNodeDragStop: OnNodeDrag = useCallback(
-    (_event, node) => {
-      const updatedNodes = definition.nodes.map((n) =>
-        n.id === node.id ? { ...n, position: node.position } : n,
-      );
+    (_event, _node, draggedNodes) => {
+      const positions = new Map(draggedNodes.map((node) => [node.id, node.position]));
+      const updatedNodes = definition.nodes.map((n) => {
+        const position = positions.get(n.id);
+        return position ? { ...n, position } : n;
+      });
       dispatch({ type: "SET_NODES", nodes: updatedNodes });
     },
     [definition.nodes, dispatch],
@@ -180,8 +235,8 @@ export function TestWorkflowCanvas({ store, operations }: TestWorkflowCanvasProp
   );
 
   // Handle selection clicks
-  const onNodeClick = useCallback(
-    (_event: React.MouseEvent, node: Node) => {
+  const onNodeClick: NodeMouseHandler = useCallback(
+    (_event, node) => {
       dispatch({ type: "SELECT_NODE", nodeId: node.id });
     },
     [dispatch],
@@ -208,6 +263,15 @@ export function TestWorkflowCanvas({ store, operations }: TestWorkflowCanvasProp
     [dispatch],
   );
 
+  const onNodesDelete = useCallback(
+    (nodesToDelete: Node[]) => {
+      for (const n of nodesToDelete) {
+        dispatch({ type: "REMOVE_NODE", nodeId: n.id });
+      }
+    },
+    [dispatch],
+  );
+
   return (
     <div
       onDragOver={onDragOver}
@@ -228,16 +292,20 @@ export function TestWorkflowCanvas({ store, operations }: TestWorkflowCanvasProp
         </div>
       ) : null}
       <ReactFlow
-        nodes={nodes}
+        nodes={flowNodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        onNodesChange={onNodesChange}
+        onNodesDelete={onNodesDelete}
+        deleteKeyCode={DELETE_KEYS}
+        connectionRadius={32}
         onNodeClick={onNodeClick}
         onEdgeClick={onEdgeClick}
         onPaneClick={onPaneClick}
         onNodeDragStop={onNodeDragStop}
+        onMoveEnd={onMoveEnd}
         onConnect={onConnect}
         onEdgesDelete={onEdgesDelete}
-        fitView
       >
         <Background color="var(--color-chalk)" gap={16} />
         <Controls />
@@ -262,4 +330,34 @@ function hasCycle(edges: readonly { readonly source: string; readonly target: st
     }
   }
   return false;
+}
+
+// shortcut: viewport is remembered per browser in localStorage, store it in the workflow definition if it must follow the user across devices.
+function viewportKey(workflowId: string | null | undefined): string | null {
+  return workflowId === null || workflowId === undefined ? null : `bumd:workflow-viewport:${workflowId}`;
+}
+
+function readSavedViewport(workflowId: string | null | undefined): Viewport | null {
+  const key = viewportKey(workflowId);
+  if (key === null) return null;
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(key) ?? "null");
+    if (typeof value !== "object" || value === null) return null;
+    const { x, y, zoom } = value as Record<string, unknown>;
+    return typeof x === "number" && typeof y === "number" && typeof zoom === "number" && Number.isFinite(x + y + zoom) && zoom > 0
+      ? { x, y, zoom }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveViewport(workflowId: string | null | undefined, viewport: Viewport): void {
+  const key = viewportKey(workflowId);
+  if (key === null) return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify({ x: viewport.x, y: viewport.y, zoom: viewport.zoom }));
+  } catch {
+    // Storage full or disabled: the canvas still works, it just will not remember the view.
+  }
 }

@@ -27,12 +27,12 @@ export function EndpointNode({ data }: { readonly data: EndpointNodeData }) {
       <Handle
         type="target"
         position={Position.Top}
-        className="w-2.5 h-2.5 bg-slate-400 border border-white rounded-full focus:bg-signal-orange"
+        className="w-3.5! h-3.5! bg-slate-400! border-2! border-white! rounded-full transition-transform hover:scale-125 hover:bg-signal-orange!"
       />
       <Handle
         type="source"
         position={Position.Bottom}
-        className="w-2.5 h-2.5 bg-slate-400 border border-white rounded-full focus:bg-signal-orange"
+        className="w-3.5! h-3.5! bg-slate-400! border-2! border-white! rounded-full transition-transform hover:scale-125 hover:bg-signal-orange!"
       />
 
       {/* Header */}

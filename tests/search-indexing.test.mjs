@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import pg from "pg";
+
+const { Pool } = pg;
 
 async function createHarness() {
   const module = await import("../apps/backend/dist/testing/create-test-server.js");
@@ -11,7 +14,7 @@ async function issueToken(harness) {
     organizationId: "acme",
     name: "ci",
     role: "member",
-    scopes: ["docs:deploy"],
+    scopes: ["docs:deploy", "docs:read"],
   });
   return token.token;
 }
@@ -113,29 +116,22 @@ test("worker indexes ready OpenAPI operations by doc branch version", async () =
   }
 });
 
-test("search requires an API token from the current organization", async () => {
+test("search of a private doc is hidden from anonymous callers and other organizations", async () => {
+  const pool = new Pool({ connectionString: process.env["DATABASE_URL"] ?? "postgresql://bumd:bumd@localhost:5436/bumd" });
   const harness = await createHarness();
+  const docId = `doc_search_private_${process.pid}_${Date.now()}`;
+  const docSlug = `search-private-${process.pid}-${Date.now()}`;
 
   try {
-    const token = await issueToken(harness);
-    await deploy(harness, token, {
-      openapi: "3.1.0",
-      info: { title: "Payments", version: "1.0.0" },
-      paths: {
-        "/payments": {
-          post: {
-            operationId: "createPayment",
-            responses: { "201": { description: "created" } },
-          },
-        },
-      },
-    });
+    await pool.query(
+      `INSERT INTO "Doc" (id, "organizationId", slug, name, visibility, "createdAt", "updatedAt") VALUES ($1, 'org_acme', $2, $2, 'private', NOW(), NOW())`,
+      [docId, docSlug],
+    );
+    const url = `/v1/orgs/acme/docs/${docSlug}/search?q=createPayment`;
 
-    const missing = await harness.inject({
-      method: "GET",
-      url: "/v1/orgs/acme/docs/payments/search?q=createPayment&branchSlug=main",
-    });
-    assert.equal(missing.statusCode, 401);
+    const missing = await harness.inject({ method: "GET", url });
+    assert.equal(missing.statusCode, 404);
+    assert.equal(JSON.parse(missing.payload).error.code, "doc_not_found");
 
     const other = await harness.issueApiToken({
       organizationId: "other",
@@ -143,13 +139,16 @@ test("search requires an API token from the current organization", async () => {
       role: "member",
       scopes: ["docs:read"],
     });
-    const forbidden = await harness.inject({
-      method: "GET",
-      url: "/v1/orgs/acme/docs/payments/search?q=createPayment&branchSlug=main",
-      headers: { Authorization: `Token ${other.token}` },
-    });
-    assert.equal(forbidden.statusCode, 403);
+    const forbidden = await harness.inject({ method: "GET", url, headers: { Authorization: `Token ${other.token}` } });
+    assert.equal(forbidden.statusCode, 404);
+    assert.equal(JSON.parse(forbidden.payload).error.code, "doc_not_found");
+
+    const own = await issueToken(harness);
+    const allowed = await harness.inject({ method: "GET", url, headers: { Authorization: `Token ${own}` } });
+    assert.equal(allowed.statusCode, 200);
   } finally {
+    await pool.query(`DELETE FROM "Doc" WHERE id = $1`, [docId]);
+    await pool.end();
     await harness.close();
   }
 });

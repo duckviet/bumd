@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { Pool } from "pg";
+import { firstOwnedRow, GithubNotFoundError } from "./github-errors.js";
 import type {
   CreateMappingInput,
   GithubInstallationRecord,
@@ -27,8 +28,8 @@ export class GithubService {
   public verifyWebhookSignature(rawBody: Buffer, signature: string): boolean {
     const secret = process.env["GITHUB_WEBHOOK_SECRET"];
     if (secret === undefined || secret.trim() === "") {
-      // In development without a secret configured, skip verification
-      return true;
+      // Fail closed everywhere: production hosts do not reliably set NODE_ENV.
+      return false;
     }
     const expected = `sha256=${createHmac("sha256", secret).update(rawBody).digest("hex")}`;
     try {
@@ -63,10 +64,11 @@ export class GithubService {
       `INSERT INTO "GithubInstallation" (id, "organizationId", "githubInstallationId", "accountName", "createdAt", "updatedAt")
        VALUES (gen_random_uuid(), $1, $2, $3, NOW(), NOW())
        ON CONFLICT ("githubInstallationId") DO UPDATE SET "accountName" = EXCLUDED."accountName", "updatedAt" = NOW()
+       WHERE "GithubInstallation"."organizationId" = EXCLUDED."organizationId"
        RETURNING id, "organizationId", "githubInstallationId", "accountName", "createdAt", "updatedAt"`,
       [input.organizationId, input.githubInstallationId, input.accountName],
     );
-    return res.rows[0]!;
+    return firstOwnedRow(res.rows, "installation");
   }
 
   public async deleteInstallation(organizationId: string, githubInstallationId: string): Promise<void> {
@@ -101,14 +103,17 @@ export class GithubService {
     input: LinkRepositoryInput,
   ): Promise<GithubRepositoryRecord> {
     const organizationId = await this.organizationIdForSlug(orgSlug);
+    // The installation must belong to this organization, and an existing repository row is only updated by its owner.
     const res = await this.pool.query<GithubRepositoryRecord>(
       `INSERT INTO "GithubRepository" (id, "organizationId", "githubInstallationId", "githubRepoId", "fullName", "createdAt", "updatedAt")
-       VALUES (gen_random_uuid(), $1, $2, $3, $4, NOW(), NOW())
+       SELECT gen_random_uuid(), $1, $2, $3, $4, NOW(), NOW()
+       WHERE EXISTS (SELECT 1 FROM "GithubInstallation" WHERE "organizationId" = $1 AND "githubInstallationId" = $2)
        ON CONFLICT ("githubRepoId") DO UPDATE SET "fullName" = EXCLUDED."fullName", "updatedAt" = NOW()
+       WHERE "GithubRepository"."organizationId" = EXCLUDED."organizationId"
        RETURNING id, "organizationId", "githubInstallationId", "githubRepoId", "fullName", "docId", "createdAt", "updatedAt"`,
       [organizationId, input.githubInstallationId, String(input.githubRepoId), input.fullName],
     );
-    return res.rows[0]!;
+    return firstOwnedRow(res.rows, "repository");
   }
 
   public async unlinkRepository(orgSlug: string, repoId: string): Promise<void> {
@@ -122,10 +127,12 @@ export class GithubService {
   public async assignRepository(orgSlug: string, repoId: string, docId: string | null): Promise<void> {
     const organizationId = await this.organizationIdForSlug(orgSlug);
     const result = await this.pool.query(
-      `UPDATE "GithubRepository" SET "docId" = $3, "updatedAt" = NOW() WHERE "organizationId" = $1 AND id = $2`,
+      `UPDATE "GithubRepository" SET "docId" = $3, "updatedAt" = NOW()
+       WHERE "organizationId" = $1 AND id = $2
+         AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM "Doc" WHERE id = $3 AND "organizationId" = $1))`,
       [organizationId, repoId, docId],
     );
-    if (result.rowCount === 0) throw new Error("repository_not_found");
+    if (result.rowCount === 0) throw new GithubNotFoundError("repository");
   }
 
   public async findRepositoryByGithubRepoId(githubRepoId: string): Promise<GithubRepositoryRecord | null> {
@@ -142,32 +149,24 @@ export class GithubService {
   // Branch Mappings
   // ---------------------------------------------------------------------------
 
-  public async listMappings(orgSlug: string, githubRepoId: string): Promise<GithubRepoBranchMappingRecord[]> {
-    const organizationId = await this.organizationIdForSlug(orgSlug);
-    const res = await this.pool.query<GithubRepoBranchMappingRecord>(
-      `SELECT id, "organizationId", "githubRepoId", "branchName", "specPath", "docId", "createdAt", "updatedAt"
-       FROM "GithubRepoBranchMapping"
-       WHERE "organizationId" = $1 AND "githubRepoId" = $2
-       ORDER BY "branchName" ASC`,
-      [organizationId, githubRepoId],
-    );
-    return res.rows;
-  }
-
   public async createMapping(
     orgSlug: string,
     githubRepoId: string,
     input: CreateMappingInput,
   ): Promise<GithubRepoBranchMappingRecord> {
     const organizationId = await this.organizationIdForSlug(orgSlug);
+    // Both the linked repository and the target doc must belong to this organization; never overwrite another org's mapping.
     const res = await this.pool.query<GithubRepoBranchMappingRecord>(
       `INSERT INTO "GithubRepoBranchMapping" (id, "organizationId", "githubRepoId", "branchName", "specPath", "docId", "createdAt", "updatedAt")
-       VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, NOW(), NOW())
+       SELECT gen_random_uuid(), $1, $2, $3, $4, $5, NOW(), NOW()
+       WHERE EXISTS (SELECT 1 FROM "GithubRepository" WHERE "organizationId" = $1 AND "githubRepoId" = $2)
+         AND EXISTS (SELECT 1 FROM "Doc" WHERE "organizationId" = $1 AND id = $5)
        ON CONFLICT ("githubRepoId", "branchName", "specPath") DO UPDATE SET "docId" = EXCLUDED."docId", "updatedAt" = NOW()
+       WHERE "GithubRepoBranchMapping"."organizationId" = EXCLUDED."organizationId"
        RETURNING id, "organizationId", "githubRepoId", "branchName", "specPath", "docId", "createdAt", "updatedAt"`,
       [organizationId, githubRepoId, input.branchName, input.specPath, input.docId],
     );
-    return res.rows[0]!;
+    return firstOwnedRow(res.rows, "mapping");
   }
 
   public async listMappingsForDoc(orgSlug: string, docId: string): Promise<GithubRepoBranchMappingRecord[]> {
@@ -209,10 +208,25 @@ export class GithubService {
     const result = await this.pool.query<{ id: string }>('SELECT "id" FROM "Organization" WHERE slug = $1', [orgSlug]);
     const row = result.rows[0];
     if (!row) {
-      throw new Error(`Organization not found for slug: ${orgSlug}`);
+      throw new GithubNotFoundError("organization");
     }
     return row.id;
   }
+  /** Returns false when this delivery was already accepted (a replay). */
+  public async claimWebhookDelivery(deliveryId: string, event: string): Promise<boolean> {
+    // shortcut: rows are never pruned; add a receivedAt-based cleanup job if the table grows large.
+    const result = await this.pool.query(
+      `INSERT INTO "GithubWebhookDelivery" ("deliveryId", event) VALUES ($1, $2) ON CONFLICT ("deliveryId") DO NOTHING`,
+      [deliveryId, event],
+    );
+    return result.rowCount === 1;
+  }
+
+  /** Lets GitHub redeliver when accepting the event failed after the claim. */
+  public async releaseWebhookDelivery(deliveryId: string): Promise<void> {
+    await this.pool.query(`DELETE FROM "GithubWebhookDelivery" WHERE "deliveryId" = $1`, [deliveryId]);
+  }
+
   public async processPushWebhook(payload: PushWebhookPayload): Promise<{
     readonly repoFound: boolean;
     readonly mappings: readonly GithubRepoBranchMappingRecord[];
