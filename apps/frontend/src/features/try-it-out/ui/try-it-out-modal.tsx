@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 import { type ApiOperation, type KeyValueRow, createTryItOutDraft } from "@/entities/openapi";
-import { type TryItOutResponse } from "@/shared/api/portal-client";
+import type { TryItOutResponse } from "@/shared/api/portal-client";
 import { MethodBadge } from "@/shared/ui/portal-primitives";
 import { resolvePath, rowsToRecord } from "@/shared/api/try-it-out-helpers";
 import { type TryItOutModalProps } from "@/features/try-it-out/model/types";

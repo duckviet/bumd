@@ -1,8 +1,10 @@
-import { Body, Controller, HttpCode, HttpException, Param, Post } from "@nestjs/common";
+import { Body, Controller, HttpCode, HttpException, Param, Post, UseGuards } from "@nestjs/common";
+import { DocReadAccessGuard } from "../auth/doc-read-access.guard.js";
 import { TryItOutError } from "./try-it-out-errors.js";
 import { TryItOutService } from "./try-it-out.service.js";
 
 @Controller("v1/orgs/:orgSlug/docs/:docSlug/branches/:branchSlug/versions/:versionId/try-it-out")
+@UseGuards(DocReadAccessGuard)
 export class TryItOutController {
   public constructor(private readonly service: TryItOutService) {}
 

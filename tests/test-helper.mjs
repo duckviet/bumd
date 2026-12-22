@@ -4,8 +4,6 @@ export async function createTestServer() {
   process.env["DEPLOY_STORE"] = "memory";
   process.env["API_TOKEN_STORE"] = "memory";
   process.env["WEBHOOK_DELIVERY_STORE"] = "memory";
-  // Hermetic: never start BullMQ workers against whatever Redis the developer's .env points at.
-  delete process.env["REDIS_URL"];
   process.env["DATABASE_URL"] ??= "postgresql://bumd:bumd@localhost:5436/bumd";
   process.env["BUMD_ADMIN_SESSION_TOKEN"] = "test_admin_session_not_secret";
   process.env["BUMD_ADMIN_SESSION_ORGS"] = "*";

@@ -143,7 +143,8 @@ async function withMockBackend() {
         });
         return;
       case "/v1/orgs/acme/docs/payments/search":
-        assert.equal(request.headers.authorization, "Token frontend_search_token");
+        // Public doc search is anonymous; the frontend must not attach a shared server token.
+        assert.equal(request.headers.authorization, undefined);
         json(response, 200, {
           hits: [
             {
@@ -226,7 +227,6 @@ function startFrontend(port, backendUrl) {
       env: {
         ...process.env,
         BUMD_BACKEND_URL: backendUrl,
-        BUMD_BACKEND_API_TOKEN: "frontend_search_token",
         NODE_ENV: "test",
       },
       stdio: ["ignore", "pipe", "pipe"],

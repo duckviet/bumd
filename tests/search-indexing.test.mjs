@@ -11,7 +11,7 @@ async function issueToken(harness) {
     organizationId: "acme",
     name: "ci",
     role: "member",
-    scopes: ["docs:deploy"],
+    scopes: ["docs:deploy", "docs:read"],
   });
   return token.token;
 }
@@ -113,7 +113,7 @@ test("worker indexes ready OpenAPI operations by doc branch version", async () =
   }
 });
 
-test("search requires an API token from the current organization", async () => {
+test("search of a private doc is hidden from anonymous callers and other organizations", async () => {
   const harness = await createHarness();
 
   try {
@@ -135,7 +135,8 @@ test("search requires an API token from the current organization", async () => {
       method: "GET",
       url: "/v1/orgs/acme/docs/payments/search?q=createPayment&branchSlug=main",
     });
-    assert.equal(missing.statusCode, 401);
+    assert.equal(missing.statusCode, 404);
+    assert.equal(JSON.parse(missing.payload).error.code, "doc_not_found");
 
     const other = await harness.issueApiToken({
       organizationId: "other",
@@ -148,7 +149,8 @@ test("search requires an API token from the current organization", async () => {
       url: "/v1/orgs/acme/docs/payments/search?q=createPayment&branchSlug=main",
       headers: { Authorization: `Token ${other.token}` },
     });
-    assert.equal(forbidden.statusCode, 403);
+    assert.equal(forbidden.statusCode, 404);
+    assert.equal(JSON.parse(forbidden.payload).error.code, "doc_not_found");
   } finally {
     await harness.close();
   }

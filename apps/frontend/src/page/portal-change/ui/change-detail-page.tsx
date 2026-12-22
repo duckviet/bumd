@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { fetchDiffDetail, fetchPortalDoc } from "@/shared/api/portal-client";
+import { fetchDiffDetail, fetchPortalDocForViewer } from "@/shared/api/portal-client";
 import { hasPortalAccess } from "@/shared/auth/session";
 import { DiffMarkdown } from "@/widgets/changelog";
 
@@ -13,7 +13,7 @@ type PageProps = {
 
 export async function ChangeDetailPage({ params }: PageProps): Promise<React.ReactElement> {
   const { org, doc, id } = await params;
-  const portalDoc = await fetchPortalDoc({ orgSlug: org, docSlug: doc });
+  const portalDoc = await fetchPortalDocForViewer({ orgSlug: org, docSlug: doc }, `/${org}/${doc}/changes/${id}`);
   if (portalDoc.visibility === "private" && !(await hasPortalAccess(org))) {
     redirect("/login");
   }
