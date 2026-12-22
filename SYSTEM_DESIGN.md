@@ -664,7 +664,7 @@ Jobs use queue `test-workflow-runs`, deterministic job id `test-workflow-{runId}
 
 Secret substitutions and sensitive headers are redacted from stored request, response, input, assertion, export, and error data. Only request and response bodies pass through the current 64 KiB truncation helper. Inputs, assertions, and exports are redacted but otherwise unbounded; bounding them remains open work. API run detail exposes sanitized metadata, an environment descriptor, step phase, and redacted inputs.
 
-Operational gaps: without `REDIS_URL`, the dispatcher currently returns without executing despite logging a synchronous-background fallback; run throttling is process-local and does not set the planned `Retry-After`; durable audit storage is absent; and reaper, pagination, rate-limit, and truncation behavior need additional production-facing tests.
+Without `REDIS_URL`, `POST .../runs` returns `503 QUEUE_UNAVAILABLE` before creating a run, and a run whose enqueue fails is marked `failed` with that code, so no run is left `queued`. Operational gaps: run throttling is process-local and does not set the planned `Retry-After`; durable audit storage is absent; and reaper, pagination, rate-limit, and truncation behavior need additional production-facing tests.
 
 ## Async Deploy Flow
 

@@ -56,6 +56,13 @@ test("test workflows need docs:test, guests cannot mutate, and environments stay
     const created = await call("POST", `${alpha}/test-workflows`, tester, workflow);
     assert.equal(created.code, 201, JSON.stringify(created.body));
     assert.equal((await call("POST", `${alpha}/test-workflows/${created.body.id}/runs`, guest, {})).code, 403, "guests may not run");
+    // createTestServer runs without REDIS_URL: the run is refused instead of sitting in "queued" forever.
+    const noQueue = await call("POST", `${alpha}/test-workflows/${created.body.id}/runs`, tester, {});
+    assert.equal(noQueue.code, 503, JSON.stringify(noQueue.body));
+    assert.equal(noQueue.body.error.code, "QUEUE_UNAVAILABLE");
+    const runs = await call("GET", `${alpha}/test-workflows/${created.body.id}/runs`, tester);
+    assert.equal(runs.code, 200);
+    assert.equal(JSON.stringify(runs.body).includes("queued"), false, "no orphaned queued run");
 
     const env = await call("POST", `${alpha}/test-environments`, owner.headers, { name: "staging" });
     assert.equal(env.code, 201, JSON.stringify(env.body));

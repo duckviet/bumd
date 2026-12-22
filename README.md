@@ -103,7 +103,7 @@ Khi có `REDIS_URL`, deploy, webhook và test-workflow BullMQ workers được b
 
 - manual server tự xử lý deploy queue và GitHub integration queue in-memory trong cùng tiến trình;
 - webhook queue có thể fallback in-memory nhưng manual server không cấu hình consumer tự động cho queue đó;
-- test-workflow dispatcher ghi log rằng workflow sẽ chạy “synchronously in background”, nhưng hiện không gọi runner và run vẫn ở `queued` (gap theo dõi: `WF-RUN-007`).
+- tạo test-workflow run trả `503 QUEUE_UNAVAILABLE` (không tạo run nào bị kẹt ở `queued`).
 
 Vì vậy không dùng cấu hình thiếu Redis để chứng minh worker lifecycle hoàn chỉnh.
 

@@ -1,4 +1,4 @@
-import { Inject, Injectable, type OnModuleDestroy } from "@nestjs/common";
+import { Inject, Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
 import { Pool } from "pg";
 import { parse as parseYaml } from "yaml";
 import { DEPLOY_STORE, type DeployStore } from "../versions/deploy-ports.js";
@@ -29,6 +29,7 @@ import {
   findRun,
   findRuns,
   findRunSteps,
+  failQueuedRun,
   persistRun,
   requestRunCancel,
 } from "./test-workflow-run-repository.js";
@@ -52,6 +53,7 @@ function databaseUrl(): string {
 export class TestWorkflowRunsService implements OnModuleDestroy {
   private pool: Pool | null = null;
   private readonly dispatcher = new TestWorkflowRunDispatcher(process.env["REDIS_URL"]);
+  private readonly logger = new Logger(TestWorkflowRunsService.name);
 
   // In-memory rate limit: userId+workflowId -> timestamps[]
   private readonly rateLimitMap = new Map<string, number[]>();
@@ -90,6 +92,10 @@ export class TestWorkflowRunsService implements OnModuleDestroy {
     readonly startedByTokenId: string | null;
     readonly body: unknown;
   }): Promise<{ runId: string; status: "queued" }> {
+    if (!this.dispatcher.available) {
+      throw queueUnavailable();
+    }
+
     // Parse DTO
     const parsed = CreateTestWorkflowRunDtoSchema.safeParse(input.body);
     if (!parsed.success) {
@@ -174,13 +180,19 @@ export class TestWorkflowRunsService implements OnModuleDestroy {
       environmentSnapshot,
     });
 
-    // Enqueue job
-    await this.dispatcher.enqueue({
-      runId,
-      orgSlug: input.orgSlug,
-      docSlug: input.docSlug,
-      branchSlug: input.branchSlug,
-    });
+    try {
+      await this.dispatcher.enqueue({
+        runId,
+        orgSlug: input.orgSlug,
+        docSlug: input.docSlug,
+        branchSlug: input.branchSlug,
+      });
+    } catch (error) {
+      // Never leave a run queued that no worker will pick up.
+      this.logger.error(`Could not enqueue test workflow run ${runId}: ${error instanceof Error ? error.message : "unknown error"}`);
+      await failQueuedRun(this.db(), runId, TestWorkflowErrorCode.QueueUnavailable, "The run could not be queued");
+      throw queueUnavailable();
+    }
 
     return { runId, status: "queued" };
   }
@@ -297,4 +309,8 @@ function parseSpec(rawSpec: string): unknown {
   } catch {
     return parseYaml(rawSpec) as unknown;
   }
+}
+
+function queueUnavailable(): TestWorkflowError {
+  return new TestWorkflowError(TestWorkflowErrorCode.QueueUnavailable, 503, "Test runs are unavailable: the job queue is not configured or not reachable");
 }

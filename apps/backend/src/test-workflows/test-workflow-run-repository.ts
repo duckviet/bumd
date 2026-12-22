@@ -119,6 +119,15 @@ export async function findRuns(input: {
   return result.rows;
 }
 
+export async function failQueuedRun(pool: Pool, runId: string, errorCode: string, errorMessage: string): Promise<void> {
+  await pool.query(
+    `UPDATE "TestWorkflowRun"
+     SET status = 'failed', "errorCode" = $2, "errorMessage" = $3, "finishedAt" = NOW(), "updatedAt" = NOW()
+     WHERE id = $1 AND status = 'queued'`,
+    [runId, errorCode, errorMessage],
+  );
+}
+
 export async function requestRunCancel(pool: Pool, runId: string): Promise<void> {
   await pool.query(
     `UPDATE "TestWorkflowRun"
