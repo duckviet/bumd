@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
@@ -26,13 +27,25 @@ async function getOpenPort() {
   return address.port;
 }
 
-function startFrontend(port) {
+// Own backend per test: without BUMD_BACKEND_URL the frontend would silently use whatever runs on :3100.
+function startBackend(port) {
+  const child = spawn(process.execPath, ["--env-file-if-exists=.env", "apps/backend/dist/testing/manual-server.js"], {
+    cwd: new URL("..", import.meta.url),
+    detached: process.platform !== "win32",
+    env: { ...process.env, PORT: String(port), AUTH_SECRET: "test_auth_secret_not_secret_32_chars", DASHBOARD_AUTH_SECRET: "test_dashboard_auth_secret_not_secret_32_chars" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return { baseUrl: `http://${HOST}:${port}`, stop: () => stopChild(child), wait: () => waitUntilReady(child, `http://${HOST}:${port}/v1/dashboard/me`) };
+}
+
+function startFrontend(port, backendUrl) {
   const child = spawn("pnpm", ["--filter", "@bumd/frontend", "start", "--hostname", HOST, "--port", String(port)], {
     cwd: new URL("..", import.meta.url),
     detached: process.platform !== "win32",
     env: {
       ...process.env,
       AUTH_SECRET: "test_auth_secret_not_secret_32_chars",
+      BUMD_BACKEND_URL: backendUrl,
       BUMD_AUTH_TEST_INVITES: INVITES,
       NODE_ENV: "test",
     },
@@ -70,13 +83,41 @@ async function waitUntilReady(child, baseUrl) {
   throw new Error("frontend did not start");
 }
 
-async function withFrontend(callback) {
-  const frontend = startFrontend(await getOpenPort());
+const TEST_INVITES = [
+  ["member_acme", "org_acme", "member"],
+  ["guest_acme", "org_acme", "guest"],
+  ["member_other", "org_other", "member"],
+];
+
+// Fresh, unaccepted invites per test: invites are single-use, and each test signs up a new member with them.
+async function resetTestInvites() {
+  const pool = new pg.Pool({ connectionString: DATABASE_URL });
   try {
+    for (const [token, organizationId, role] of TEST_INVITES) {
+      const tokenHash = createHash("sha256").update(token).digest("hex");
+      await pool.query('DELETE FROM "Invite" WHERE "tokenHash" = $1', [tokenHash]);
+      await pool.query(
+        `INSERT INTO "Invite" (id, "tokenHash", "organizationId", role, "expiresAt", "createdBy", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4::"MembershipRole", '2099-01-01T00:00:00.000Z', 'test', NOW(), NOW())`,
+        [`inv_dashboard_${token}_${Date.now()}`, tokenHash, organizationId, role],
+      );
+    }
+  } finally {
+    await pool.end();
+  }
+}
+
+async function withFrontend(callback) {
+  await resetTestInvites();
+  const backend = startBackend(await getOpenPort());
+  const frontend = startFrontend(await getOpenPort(), backend.baseUrl);
+  try {
+    await backend.wait();
     await frontend.wait();
     await callback(frontend.baseUrl);
   } finally {
     await frontend.stop();
+    await backend.stop();
   }
 }
 
@@ -352,6 +393,8 @@ test("doc settings repository linking and branch mappings workflow", async () =>
     const pool = new pg.Pool({ connectionString: DATABASE_URL });
 
     try {
+      // Unlinking keeps the repository row, which would hide it from "Link new repository" on the next run.
+      await pool.query(`DELETE FROM "GithubRepository" WHERE "githubRepoId" = '998877'`);
       // Seed GitHub installation first
       await pool.query(
         `INSERT INTO "GithubInstallation" (id, "organizationId", "githubInstallationId", "accountName", "createdAt", "updatedAt")

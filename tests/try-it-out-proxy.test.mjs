@@ -172,7 +172,7 @@ test("proxy forwards only to spec-declared server host", async () => {
       const response = await harness.inject({
         method: "POST",
         url: `/v1/orgs/acme/docs/payments/branches/main/versions/${versionId}/try-it-out`,
-        // acme/payments is private: Try-It-Out requires a docs:read credential for the organization.
+        // acme/payments may be private (the portal guard applies); send a docs:read credential.
         headers: { Authorization: `Token ${token}` },
         payload: {
           serverUrl: upstream.baseUrl,
@@ -227,7 +227,7 @@ test("proxy rejects localhost private and metadata hosts", async () => {
       const response = await harness.inject({
         method: "POST",
         url: `/v1/orgs/acme/docs/payments/branches/main/versions/${versionId}/try-it-out`,
-        // acme/payments is private: Try-It-Out requires a docs:read credential for the organization.
+        // acme/payments may be private (the portal guard applies); send a docs:read credential.
         headers: { Authorization: `Token ${token}` },
         payload: {
           serverUrl,
@@ -274,7 +274,7 @@ test("proxy does not follow upstream redirects to forbidden hosts", async () => 
       const response = await harness.inject({
         method: "POST",
         url: `/v1/orgs/acme/docs/payments/branches/main/versions/${versionId}/try-it-out`,
-        // acme/payments is private: Try-It-Out requires a docs:read credential for the organization.
+        // acme/payments may be private (the portal guard applies); send a docs:read credential.
         headers: { Authorization: `Token ${token}` },
         payload: {
           serverUrl: upstream.baseUrl,

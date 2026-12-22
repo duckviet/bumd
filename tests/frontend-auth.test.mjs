@@ -38,7 +38,7 @@ function startFrontend(port, backendUrl) {
 }
 
 function startBackend(port) {
-  const child = spawn(process.execPath, ["--env-file=.env", "apps/backend/dist/testing/manual-server.js"], {
+  const child = spawn(process.execPath, ["--env-file-if-exists=.env", "apps/backend/dist/testing/manual-server.js"], {
     cwd: new URL("..", import.meta.url),
     detached: process.platform !== "win32",
     env: { ...process.env, PORT: String(port), AUTH_SECRET: "test_auth_secret_not_secret_32_chars", DASHBOARD_AUTH_SECRET: "test_dashboard_auth_secret_not_secret_32_chars" },

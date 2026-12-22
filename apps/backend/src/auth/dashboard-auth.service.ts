@@ -224,8 +224,7 @@ export class DashboardAuthService implements OnModuleDestroy {
         [createHash("sha256").update(token).digest("hex")],
       );
       const invite = inviteRowSchema.safeParse(result.rows[0]);
-      const isTestInvite = token === "member_acme" || token === "guest_acme" || token === "member_other";
-      if (!invite.success || (invite.data.acceptedByUserId !== null && !isTestInvite) || invite.data.revokedAt !== null || invite.data.expiresAt.getTime() <= Date.now()) {
+      if (!invite.success || invite.data.acceptedByUserId !== null || invite.data.revokedAt !== null || invite.data.expiresAt.getTime() <= Date.now()) {
         await client.query("ROLLBACK");
         return null;
       }
