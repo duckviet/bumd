@@ -246,13 +246,15 @@ test("the variable picker exposes data and env namespaces without inventing vars
 
 test("workflow settings use an accessible dialog and stack test data rows on mobile", () => {
   const modalSource = readFrontendSource("shared/ui/dashboard-modal.tsx");
+  const focusTrapSource = readFrontendSource("shared/ui/use-focus-trap.ts");
   const primitivesSource = readFrontendSource("shared/ui/dashboard-primitives.tsx");
   const settingsSource = readFrontendSource("features/test-workflow-editor/ui/workflow-settings-modal.tsx");
 
   assert.match(modalSource, /aria-modal="true"/u);
   assert.match(modalSource, /aria-labelledby=\{titleId\}/u);
-  assert.match(modalSource, /event\.key === "Escape"/u);
-  assert.match(modalSource, /previouslyFocused\?\.focus\(\)/u);
+  assert.match(modalSource, /useFocusTrap\(formRef, onClose\)/u);
+  assert.match(focusTrapSource, /event\.key === "Escape"/u);
+  assert.match(focusTrapSource, /previouslyFocused\?\.focus\(\)/u);
   assert.doesNotMatch(modalSource, /shadow-xl/u);
   assert.match(primitivesSource, /font-polysans text-xl font-normal/u);
   assert.match(settingsSource, /grid-cols-1[^"]*sm:grid-cols-/u);
