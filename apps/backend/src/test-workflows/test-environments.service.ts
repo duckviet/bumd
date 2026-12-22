@@ -234,6 +234,8 @@ export class TestEnvironmentsService implements OnModuleDestroy {
 
   public async deleteEnvironment(input: {
     readonly organizationId: string;
+    readonly docId: string;
+    readonly branchId: string;
     readonly environmentId: string;
   }): Promise<void> {
     await this.requireEnvironment(input);
@@ -248,14 +250,16 @@ export class TestEnvironmentsService implements OnModuleDestroy {
 
   public async requireEnvironment(input: {
     readonly organizationId: string;
+    readonly docId: string;
+    readonly branchId: string;
     readonly environmentId: string;
   }): Promise<TestEnvironmentRecord> {
     const result = await this.db().query<TestEnvironmentRecord>(
       `SELECT id, "organizationId", "docId", "branchId", name, "isDefault", "createdAt", "updatedAt", "deletedAt"
        FROM "TestEnvironment"
-       WHERE id = $1 AND "organizationId" = $2 AND "deletedAt" IS NULL
+       WHERE id = $1 AND "organizationId" = $2 AND "docId" = $3 AND "branchId" = $4 AND "deletedAt" IS NULL
        LIMIT 1`,
-      [input.environmentId, input.organizationId],
+      [input.environmentId, input.organizationId, input.docId, input.branchId],
     );
     const row = result.rows[0];
     if (!row) {

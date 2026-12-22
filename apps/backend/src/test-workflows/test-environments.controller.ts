@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Req, UseGuards } from "@nestjs/common";
 import { DashboardOrApiTokenGuard } from "../auth/dashboard-or-api-token.guard.js";
 import type { ApiTokenRequest } from "../auth/api-token-request.js";
+import { requireTestWorkflowAccess } from "./test-workflow-access.js";
 import { TestWorkflowError, testWorkflowHttpException } from "./test-workflow-errors.js";
 import { TestEnvironmentsService } from "./test-environments.service.js";
 
@@ -17,7 +18,7 @@ export class TestEnvironmentsController {
     @Req() request: ApiTokenRequest,
   ): Promise<unknown> {
     return this.handle(async () => {
-      const auth = this.requireAuth(request);
+      const auth = requireTestWorkflowAccess(request, "read");
       const { organizationId, docId, branchId } = await this.resolveScope(orgSlug, docSlug, branchSlug, auth.organizationId);
       return this.service.listEnvironments({ organizationId, docId, branchId });
     });
@@ -33,7 +34,7 @@ export class TestEnvironmentsController {
     @Req() request: ApiTokenRequest,
   ): Promise<unknown> {
     return this.handle(async () => {
-      const auth = this.requireAuth(request);
+      const auth = requireTestWorkflowAccess(request, "write");
       this.requireAdminOrOwner(auth);
       const { organizationId, docId, branchId } = await this.resolveScope(orgSlug, docSlug, branchSlug, auth.organizationId);
       return this.service.createEnvironment({ organizationId, docId, branchId, body });
@@ -50,7 +51,7 @@ export class TestEnvironmentsController {
     @Req() request: ApiTokenRequest,
   ): Promise<unknown> {
     return this.handle(async () => {
-      const auth = this.requireAuth(request);
+      const auth = requireTestWorkflowAccess(request, "write");
       this.requireAdminOrOwner(auth);
       const { organizationId, docId, branchId } = await this.resolveScope(orgSlug, docSlug, branchSlug, auth.organizationId);
       return this.service.updateEnvironment({ organizationId, docId, branchId, environmentId, body });
@@ -67,19 +68,13 @@ export class TestEnvironmentsController {
     @Req() request: ApiTokenRequest,
   ): Promise<void> {
     return this.handle(async () => {
-      const auth = this.requireAuth(request);
+      const auth = requireTestWorkflowAccess(request, "write");
       this.requireAdminOrOwner(auth);
-      await this.service.deleteEnvironment({ organizationId: auth.organizationId, environmentId });
+      const { organizationId, docId, branchId } = await this.resolveScope(orgSlug, docSlug, branchSlug, auth.organizationId);
+      await this.service.deleteEnvironment({ organizationId, docId, branchId, environmentId });
     });
   }
 
-  private requireAuth(request: ApiTokenRequest) {
-    const auth = request.apiTokenAuth;
-    if (!auth) {
-      throw new TestWorkflowError("UNAUTHORIZED", 401, "Unauthorized");
-    }
-    return auth;
-  }
 
   private requireAdminOrOwner(auth: NonNullable<ApiTokenRequest["apiTokenAuth"]>): void {
     if (auth.role !== "owner" && auth.role !== "admin") {

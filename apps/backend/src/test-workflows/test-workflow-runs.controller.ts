@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
 import { DashboardOrApiTokenGuard } from "../auth/dashboard-or-api-token.guard.js";
 import type { ApiTokenRequest } from "../auth/api-token-request.js";
+import { requireTestWorkflowAccess } from "./test-workflow-access.js";
 import { TestWorkflowError, testWorkflowHttpException } from "./test-workflow-errors.js";
 import { TestWorkflowRunsService } from "./test-workflow-runs.service.js";
 
@@ -20,7 +21,7 @@ export class TestWorkflowRunsController {
     @Req() request: ApiTokenRequest,
   ): Promise<unknown> {
     return this.handle(async () => {
-      const auth = this.requireAuth(request);
+      const auth = requireTestWorkflowAccess(request, "write");
       const { organizationId, docId, branchId } = await this.resolveScope(orgSlug, docSlug, branchSlug, auth.organizationId);
       return this.service.createRun({
         organizationId,
@@ -48,7 +49,7 @@ export class TestWorkflowRunsController {
     @Req() request: ApiTokenRequest,
   ): Promise<unknown> {
     return this.handle(async () => {
-      const auth = this.requireAuth(request);
+      const auth = requireTestWorkflowAccess(request, "read");
       const { organizationId, docId, branchId } = await this.resolveScope(orgSlug, docSlug, branchSlug, auth.organizationId);
       return this.service.listRuns({
         organizationId,
@@ -71,7 +72,7 @@ export class TestWorkflowRunsController {
     @Req() request: ApiTokenRequest,
   ): Promise<unknown> {
     return this.handle(async () => {
-      const auth = this.requireAuth(request);
+      const auth = requireTestWorkflowAccess(request, "read");
       const { organizationId, docId, branchId } = await this.resolveScope(orgSlug, docSlug, branchSlug, auth.organizationId);
       return this.service.getRun({ organizationId, docId, branchId, workflowId, runId });
     });
@@ -88,19 +89,12 @@ export class TestWorkflowRunsController {
     @Req() request: ApiTokenRequest,
   ): Promise<unknown> {
     return this.handle(async () => {
-      const auth = this.requireAuth(request);
+      const auth = requireTestWorkflowAccess(request, "write");
       const { organizationId, docId, branchId } = await this.resolveScope(orgSlug, docSlug, branchSlug, auth.organizationId);
       return this.service.cancelRun({ organizationId, docId, branchId, workflowId, runId });
     });
   }
 
-  private requireAuth(request: ApiTokenRequest) {
-    const auth = request.apiTokenAuth;
-    if (!auth) {
-      throw new TestWorkflowError("UNAUTHORIZED", 401, "Unauthorized");
-    }
-    return auth;
-  }
 
   private async resolveScope(
     orgSlug: string,

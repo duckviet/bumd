@@ -618,7 +618,7 @@ Run routes:
 
 Creation and update bodies are schema-parsed. Workflow updates use optimistic revisions and return `WORKFLOW_CONFLICT` on stale state. Workflow and run lists implement cursor-shaped responses, although malformed pagination and boundary behavior require stronger tests.
 
-Authorization is not yet at the intended final state: the routes accept dashboard or API-token principals, but `docs:test` scope and the complete role matrix are not consistently enforced. Environment deletion also needs doc/branch scoping in addition to organization scoping. These are open security items.
+Authorization: every test-workflow route requires the `docs:test` scope (dashboard sessions carry it). All roles may read; `guest` cannot create, update, delete or run workflows; environment create/update/delete require `owner` or `admin`. Environment update and delete are scoped by organization, doc and branch, so an id from another doc returns 404.
 
 ## Test Workflow Definition Version 2
 
