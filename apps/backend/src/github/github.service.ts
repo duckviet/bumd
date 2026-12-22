@@ -28,8 +28,8 @@ export class GithubService {
   public verifyWebhookSignature(rawBody: Buffer, signature: string): boolean {
     const secret = process.env["GITHUB_WEBHOOK_SECRET"];
     if (secret === undefined || secret.trim() === "") {
-      // In development without a secret configured, skip verification
-      return true;
+      // Fail closed everywhere: production hosts do not reliably set NODE_ENV.
+      return false;
     }
     const expected = `sha256=${createHmac("sha256", secret).update(rawBody).digest("hex")}`;
     try {
@@ -212,6 +212,21 @@ export class GithubService {
     }
     return row.id;
   }
+  /** Returns false when this delivery was already accepted (a replay). */
+  public async claimWebhookDelivery(deliveryId: string, event: string): Promise<boolean> {
+    // shortcut: rows are never pruned; add a receivedAt-based cleanup job if the table grows large.
+    const result = await this.pool.query(
+      `INSERT INTO "GithubWebhookDelivery" ("deliveryId", event) VALUES ($1, $2) ON CONFLICT ("deliveryId") DO NOTHING`,
+      [deliveryId, event],
+    );
+    return result.rowCount === 1;
+  }
+
+  /** Lets GitHub redeliver when accepting the event failed after the claim. */
+  public async releaseWebhookDelivery(deliveryId: string): Promise<void> {
+    await this.pool.query(`DELETE FROM "GithubWebhookDelivery" WHERE "deliveryId" = $1`, [deliveryId]);
+  }
+
   public async processPushWebhook(payload: PushWebhookPayload): Promise<{
     readonly repoFound: boolean;
     readonly mappings: readonly GithubRepoBranchMappingRecord[];

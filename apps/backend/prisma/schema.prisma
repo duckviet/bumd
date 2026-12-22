@@ -390,6 +390,14 @@ model GithubInstallation {
   @@index([organizationId])
 }
 
+model GithubWebhookDelivery {
+  deliveryId String   @id
+  event      String
+  receivedAt DateTime @default(now())
+
+  @@index([receivedAt])
+}
+
 model GithubRepository {
   id                   String                    @id @default(cuid())
   organizationId       String

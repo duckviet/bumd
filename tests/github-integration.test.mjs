@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import pg from "pg";
 import { createTestServer, registerDashboardOwner } from "./test-helper.mjs";
 
@@ -141,6 +141,7 @@ test("GitHub webhook receiver: valid signature processes event", async () => {
       url: "/v1/github/webhooks",
       headers: {
         "x-github-event": "push",
+        "x-github-delivery": randomUUID(),
         "x-hub-signature-256": signature,
         "content-type": "application/json",
       },
@@ -167,6 +168,7 @@ test("GitHub webhook receiver: invalid signature returns 401", async () => {
       url: "/v1/github/webhooks",
       headers: {
         "x-github-event": "push",
+        "x-github-delivery": randomUUID(),
         "x-hub-signature-256": "sha256=invalidsignature",
         "content-type": "application/json",
       },
@@ -198,6 +200,7 @@ test("GitHub webhook receiver: replay/adversarial - tampered body returns 401", 
       url: "/v1/github/webhooks",
       headers: {
         "x-github-event": "push",
+        "x-github-delivery": randomUUID(),
         "x-hub-signature-256": signature, // valid signature for ORIGINAL body
         "content-type": "application/json",
       },
@@ -350,6 +353,7 @@ test("GitHub webhook receiver: push event enqueues job with correct type and pay
       url: "/v1/github/webhooks",
       headers: {
         "x-github-event": "push",
+        "x-github-delivery": randomUUID(),
         "x-hub-signature-256": signature,
         "content-type": "application/json",
       },
@@ -387,6 +391,7 @@ test("GitHub webhook receiver: pull_request closed action is silently ignored", 
       url: "/v1/github/webhooks",
       headers: {
         "x-github-event": "pull_request",
+        "x-github-delivery": randomUUID(),
         "x-hub-signature-256": signature,
         "content-type": "application/json",
       },
@@ -395,6 +400,69 @@ test("GitHub webhook receiver: pull_request closed action is silently ignored", 
     assert.equal(res.statusCode, 200, res.payload);
     assert.equal(JSON.parse(res.payload).ok, true);
   } finally {
+    await harness.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 6. Fail-closed secret and replay protection
+// ---------------------------------------------------------------------------
+
+async function githubQueue(harness) {
+  const { GITHUB_QUEUE } = await import("../apps/backend/dist/github/github-queue.js");
+  return harness.app.get(GITHUB_QUEUE);
+}
+
+function pushDelivery(deliveryId, secret = "test_webhook_secret_not_real") {
+  const { body, signature } = signPayload(
+    { ref: "refs/heads/main", repository: { id: 424242, full_name: "octo/replay" }, installation: { id: 1 }, after: deliveryId },
+    secret,
+  );
+  return {
+    method: "POST",
+    url: "/v1/github/webhooks",
+    headers: { "x-github-event": "push", "x-github-delivery": deliveryId, "x-hub-signature-256": signature, "content-type": "application/json" },
+    payload: body,
+  };
+}
+
+test("GitHub webhook receiver: missing secret rejects every delivery", async () => {
+  delete process.env["GITHUB_WEBHOOK_SECRET"];
+  const harness = await createTestServer();
+  try {
+    const response = await harness.inject(pushDelivery(randomUUID()));
+    assert.equal(response.statusCode, 401, response.payload);
+    assert.equal(await (await githubQueue(harness)).drainOne(), undefined);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("GitHub webhook receiver: push enqueues once and a replayed delivery is ignored", async () => {
+  process.env["GITHUB_WEBHOOK_SECRET"] = "test_webhook_secret_not_real";
+  const harness = await createTestServer();
+  try {
+    const queue = await githubQueue(harness);
+    const deliveryId = randomUUID();
+    const first = await harness.inject(pushDelivery(deliveryId));
+    assert.equal(first.statusCode, 200, first.payload);
+    assert.deepEqual(JSON.parse(first.payload), { ok: true });
+    const job = await queue.drainOne();
+    assert.equal(job?.type, "push");
+    assert.equal(job?.payload.after, deliveryId);
+
+    const replay = await harness.inject(pushDelivery(deliveryId));
+    assert.equal(replay.statusCode, 200, replay.payload);
+    assert.deepEqual(JSON.parse(replay.payload), { ok: true, duplicate: true });
+    assert.equal(await queue.drainOne(), undefined, "a replayed delivery must not enqueue again");
+
+    const missingDelivery = pushDelivery(randomUUID());
+    delete missingDelivery.headers["x-github-delivery"];
+    const rejected = await harness.inject(missingDelivery);
+    assert.equal(rejected.statusCode, 400, rejected.payload);
+    assert.equal(await queue.drainOne(), undefined);
+  } finally {
+    delete process.env["GITHUB_WEBHOOK_SECRET"];
     await harness.close();
   }
 });

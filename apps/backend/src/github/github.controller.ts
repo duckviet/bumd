@@ -18,10 +18,11 @@ export class GithubWebhookController {
 
   @Post()
   @HttpCode(200)
-  public async receive(@Req() req: RawBodyRequest): Promise<{ ok: boolean }> {
+  public async receive(@Req() req: RawBodyRequest): Promise<{ readonly ok: boolean; readonly duplicate?: true }> {
     const rawBody: Buffer = req.rawBody ?? Buffer.alloc(0);
     const signature = req.headers["x-hub-signature-256"];
     const event = req.headers["x-github-event"];
+    const deliveryId = req.headers["x-github-delivery"];
 
     if (typeof signature !== "string" || !this.githubService.verifyWebhookSignature(rawBody, signature)) {
       throw new HttpException(
@@ -40,6 +41,26 @@ export class GithubWebhookController {
       );
     }
 
+    if (typeof deliveryId !== "string" || deliveryId.trim() === "" || typeof event !== "string") {
+      throw new HttpException(
+        { error: { code: "bad_request", message: "Missing X-GitHub-Delivery or X-GitHub-Event header", requestId: requestId(), details: {} } },
+        400,
+      );
+    }
+    // A signed body can be captured and resent; GitHub's delivery GUID makes each accepted delivery single-use.
+    if (!(await this.githubService.claimWebhookDelivery(deliveryId, event))) {
+      return { ok: true, duplicate: true };
+    }
+    try {
+      await this.dispatch(event, payload);
+    } catch (error) {
+      await this.githubService.releaseWebhookDelivery(deliveryId);
+      throw error;
+    }
+    return { ok: true };
+  }
+
+  private async dispatch(event: string, payload: unknown): Promise<void> {
     if (event === "push") {
       const pushPayload = payload as PushWebhookPayload;
       const jobData: GithubJobData = { type: "push", payload: pushPayload };
@@ -54,8 +75,6 @@ export class GithubWebhookController {
     } else if (event === "installation") {
       await this.handleInstallationEvent(payload);
     }
-
-    return { ok: true };
   }
 
   private async handleInstallationEvent(payload: unknown): Promise<void> {
