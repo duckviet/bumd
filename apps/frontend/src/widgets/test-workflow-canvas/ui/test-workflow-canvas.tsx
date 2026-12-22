@@ -13,6 +13,7 @@ import {
   type Edge,
   type Node,
   type NodeMouseHandler,
+  type Viewport,
   type OnNodeDrag,
   type OnNodesChange,
 } from "@xyflow/react";
@@ -56,7 +57,7 @@ export function TestWorkflowCanvas(props: TestWorkflowCanvasProps) {
 
 function WorkflowFlow({ store, operations }: TestWorkflowCanvasProps) {
   const { state, dispatch } = store;
-  const { screenToFlowPosition, fitView } = useReactFlow();
+  const { screenToFlowPosition, fitView, setViewport } = useReactFlow();
   const { definition, selectedNodeId, selectedEdgeId, runStatus, workflowId } = state;
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
@@ -102,8 +103,14 @@ function WorkflowFlow({ store, operations }: TestWorkflowCanvasProps) {
     if (fittedWorkflowId.current === workflowId) return;
     if (definition.nodes.length > 0 && !nodesMeasured) return;
     fittedWorkflowId.current = workflowId;
-    if (definition.nodes.length > 0) void fitView({ maxZoom: 1, padding: 0.2 });
-  }, [workflowId, definition.nodes.length, nodesMeasured, fitView]);
+    const saved = readSavedViewport(workflowId);
+    if (saved !== null) void setViewport(saved);
+    else if (definition.nodes.length > 0) void fitView({ maxZoom: 1, padding: 0.2 });
+  }, [workflowId, definition.nodes.length, nodesMeasured, fitView, setViewport]);
+
+  const onMoveEnd = useCallback((_event: unknown, viewport: Viewport) => {
+    saveViewport(workflowId, viewport);
+  }, [workflowId]);
 
   const onNodesChange: OnNodesChange = useCallback((changes) => {
     setFlowNodes((current) => applyNodeChanges(changes, current));
@@ -296,6 +303,7 @@ function WorkflowFlow({ store, operations }: TestWorkflowCanvasProps) {
         onEdgeClick={onEdgeClick}
         onPaneClick={onPaneClick}
         onNodeDragStop={onNodeDragStop}
+        onMoveEnd={onMoveEnd}
         onConnect={onConnect}
         onEdgesDelete={onEdgesDelete}
       >
@@ -322,4 +330,34 @@ function hasCycle(edges: readonly { readonly source: string; readonly target: st
     }
   }
   return false;
+}
+
+// shortcut: viewport is remembered per browser in localStorage, store it in the workflow definition if it must follow the user across devices.
+function viewportKey(workflowId: string | null | undefined): string | null {
+  return workflowId === null || workflowId === undefined ? null : `bumd:workflow-viewport:${workflowId}`;
+}
+
+function readSavedViewport(workflowId: string | null | undefined): Viewport | null {
+  const key = viewportKey(workflowId);
+  if (key === null) return null;
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(key) ?? "null");
+    if (typeof value !== "object" || value === null) return null;
+    const { x, y, zoom } = value as Record<string, unknown>;
+    return typeof x === "number" && typeof y === "number" && typeof zoom === "number" && Number.isFinite(x + y + zoom) && zoom > 0
+      ? { x, y, zoom }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveViewport(workflowId: string | null | undefined, viewport: Viewport): void {
+  const key = viewportKey(workflowId);
+  if (key === null) return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify({ x: viewport.x, y: viewport.y, zoom: viewport.zoom }));
+  } catch {
+    // Storage full or disabled: the canvas still works, it just will not remember the view.
+  }
 }
