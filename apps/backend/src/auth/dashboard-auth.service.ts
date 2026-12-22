@@ -202,6 +202,38 @@ export class DashboardAuthService implements OnModuleDestroy {
     return { user: this.publicUser(user), memberships };
   }
 
+  public async organizations(principal: DashboardPrincipal): Promise<readonly DashboardMembership[]> {
+    return this.membershipsForUser(principal.userId);
+  }
+
+  // Returns null when the slug is taken; the creator becomes owner in the same transaction.
+  public async createOrganization(principal: DashboardPrincipal, input: { readonly slug: string; readonly name: string }): Promise<DashboardMembership | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const organizationId = `org_${randomUUID()}`;
+      const inserted = await client.query(
+        'INSERT INTO "Organization" (id, slug, name, "createdAt", "updatedAt") VALUES ($1, $2, $3, NOW(), NOW()) ON CONFLICT (slug) DO NOTHING RETURNING id',
+        [organizationId, input.slug, input.name],
+      );
+      if (inserted.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+      await client.query(
+        'INSERT INTO "Membership" (id, "organizationId", "userId", role, "createdAt", "updatedAt") VALUES ($1, $2, $3, $4::"MembershipRole", NOW(), NOW())',
+        [`mem_${randomUUID()}`, organizationId, principal.userId, "owner"],
+      );
+      await client.query("COMMIT");
+      return { organizationSlug: input.slug, role: "owner" };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   public async membership(principal: DashboardPrincipal, organizationSlug: string): Promise<DashboardMembership | null> {
     const result = await this.pool.query(
       `SELECT o.slug AS "organizationSlug", m.role::text AS role

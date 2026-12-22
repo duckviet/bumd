@@ -341,15 +341,15 @@ The frontend has no PostgreSQL client or `DATABASE_URL` contract.
 
 ### Organizations
 
-The following organization routes are the intended public contract, but `GET /v1/orgs` and `POST /v1/orgs` are not currently implemented as complete production routes.
+Both routes require a dashboard session; API tokens are already bound to one organization and get `401`.
 
 `GET /v1/orgs`
 
-Returns organizations visible to the authenticated user.
+Returns `{ organizations: [{ organizationSlug, role }] }` for the signed-in user's memberships.
 
 `POST /v1/orgs`
 
-Creates an organization for an authenticated user and assigns the creator as owner.
+Body `{ name, slug }` (slug: lowercase letters, digits and single dashes, 2–64 chars). Creates the organization and the creator's `owner` membership in one transaction and returns `201 { organizationSlug, role: "owner" }`. Malformed input returns `400 validation_failed`; a taken slug returns `409 duplicate_resource`.
 
 ### Docs
 

@@ -11,6 +11,7 @@ import { GithubOidcTokenService } from "../auth/github-oidc-token.service.js";
 import { GithubOAuthController } from "../auth/github-oauth.controller.js";
 import { GithubOAuthService } from "../auth/github-oauth.service.js";
 import { DashboardAuthController } from "../auth/dashboard-auth.controller.js";
+import { OrganizationsController } from "../auth/organizations.controller.js";
 import { DashboardAuthService } from "../auth/dashboard-auth.service.js";
 import { DashboardSessionGuard } from "../auth/dashboard-session.guard.js";
 import { GITHUB_OIDC_AUTHORIZATION_STORE, GITHUB_OIDC_VERIFIER } from "../auth/github-oidc-types.js";
@@ -64,6 +65,7 @@ export function createDeployQueue(inMemoryQueue: InMemoryDeployQueue): DeployQue
     GithubOidcTokenController,
     GithubOAuthController,
     DashboardAuthController,
+    OrganizationsController,
     DashboardDeploysController,
     SearchController,
     TryItOutController,
