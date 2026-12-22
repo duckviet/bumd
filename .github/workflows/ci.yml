@@ -63,3 +63,9 @@ jobs:
 
       # `pnpm test` builds everything first, so it also covers `pnpm build`.
       - run: pnpm test
+
+      - name: GitHub Action bundle is up to date
+        run: |
+          pnpm --filter @bumd/github-action bundle
+          git status --porcelain packages/github-action/dist
+          test -z "$(git status --porcelain packages/github-action/dist)"

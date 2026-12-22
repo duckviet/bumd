@@ -5,6 +5,7 @@ node_modules/
 
 # Production / Build outputs
 dist/
+!packages/github-action/dist/
 build/
 .next/
 out/
