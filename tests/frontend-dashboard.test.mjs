@@ -193,6 +193,36 @@ test("member creates doc and sees it in dashboard list", async () => {
   });
 });
 
+test("signed-in user creates an organization from the dashboard and lands in it", async () => {
+  await withFrontend(async (baseUrl) => {
+    const jar = await signupLoginAndInvite(baseUrl, `org-maker-${Date.now()}@example.com`, "member_acme");
+    const home = await request(baseUrl, "/app", {}, jar);
+    assert.match(home.body, /Create an organization/u);
+    const post = (data, cookies) => request(baseUrl, "/organizations/new", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: form(data),
+    }, cookies);
+
+    const anonymous = await post({ name: "Nope", slug: `nope-${Date.now()}` }, new Map());
+    assert.match(anonymous.response.headers.get("location") ?? "", /\/login/u);
+
+    const slug = `team-${Date.now()}`;
+    const created = await post({ name: "Team", slug }, jar);
+    assert.equal(created.response.status, 303);
+    assert.equal(created.response.headers.get("location"), `/app/${slug}`);
+    const inside = await request(baseUrl, `/app/${slug}`, {}, jar);
+    assert.equal(inside.response.status, 200);
+
+    const taken = await post({ name: "Team again", slug }, jar);
+    assert.match(taken.response.headers.get("location") ?? "", /orgError=taken/u);
+    const invalid = await post({ name: "Bad", slug: "Bad Slug" }, jar);
+    assert.match(invalid.response.headers.get("location") ?? "", /orgError=invalid/u);
+    const withError = await request(baseUrl, "/app?orgError=taken", {}, jar);
+    assert.match(withError.body, /already taken/u);
+  });
+});
+
 test("guest cannot access create or settings actions", async () => {
   await withFrontend(async (baseUrl) => {
     const jar = await signupLoginAndInvite(baseUrl, "guest@example.com", "guest_acme");
