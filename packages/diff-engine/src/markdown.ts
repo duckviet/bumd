@@ -10,11 +10,13 @@ export function renderMarkdown(classification: DiffEngineClassification, changes
 function renderGroupedMarkdown(changes: readonly DiffChange[]): string {
   const breakingChanges = changes.filter((change) => change.severity === DiffEngineClassification.Breaking);
   const warningChanges = changes.filter((change) => change.severity === DiffEngineClassification.Warning);
+  // Each change is listed once: breaking first, then non-breaking by kind, then unknown.
+  const nonBreaking = changes.filter((change) => change.severity === DiffEngineClassification.NonBreaking);
   const sections = [
     renderSection("Breaking changes", breakingChanges),
-    renderSection("Added operations", changes.filter((change) => change.kind === DiffChangeKind.AddedEndpoint)),
-    renderSection("Changed operations", changes.filter((change) => changedOperationKinds.has(change.kind))),
-    renderSection("Removed operations", changes.filter((change) => change.kind === DiffChangeKind.RemovedEndpoint)),
+    renderSection("Added operations", nonBreaking.filter((change) => change.kind === DiffChangeKind.AddedEndpoint)),
+    renderSection("Changed operations", nonBreaking.filter((change) => changedOperationKinds.has(change.kind))),
+    renderSection("Removed operations", nonBreaking.filter((change) => change.kind === DiffChangeKind.RemovedEndpoint)),
     renderSection("Unknown changes", warningChanges),
   ].filter((section) => section.length > 0);
   return sections.join("\n\n");
