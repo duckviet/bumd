@@ -10,6 +10,7 @@ const parameterSchema = z.union([
     schema: schemaObject.optional(),
     description: z.string().optional(),
     example: z.unknown().optional(),
+    examples: z.record(z.string(), z.unknown()).optional(),
     default: z.unknown().optional(),
   }),
   z.object({ $ref: z.string() }),
@@ -28,6 +29,7 @@ const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch"
 type HttpMethod = (typeof HTTP_METHODS)[number];
 
 const pathItemSchema = z.object({
+  parameters: z.array(parameterSchema).optional(),
   get: operationSchema.optional(),
   put: operationSchema.optional(),
   post: operationSchema.optional(),
@@ -211,6 +213,22 @@ function getExampleTextFromSchema(schema: unknown): string {
   return "{\n  \n}";
 }
 
+type ParameterEntry = z.infer<typeof parameterSchema>;
+
+// OpenAPI: operation parameters override path-level ones with the same name and location.
+function mergeParameters(pathLevel: readonly ParameterEntry[], operationLevel: readonly ParameterEntry[]): readonly ParameterEntry[] {
+  const key = (parameter: ParameterEntry): string | null => ("name" in parameter ? `${parameter.in}:${parameter.name}` : null);
+  const overridden = new Set(operationLevel.map(key).filter((value): value is string => value !== null));
+  return [...pathLevel.filter((parameter) => { const k = key(parameter); return k === null || !overridden.has(k); }), ...operationLevel];
+}
+
+// `examples` is a map of named Example objects; use the first one's `value`, never the wrapper itself.
+function firstNamedExample(examples: unknown): unknown {
+  if (typeof examples !== "object" || examples === null || Array.isArray(examples)) return undefined;
+  const first: unknown = Object.values(examples)[0];
+  return typeof first === "object" && first !== null && "value" in first ? first.value : undefined;
+}
+
 function operationsFromPaths(paths: Record<string, z.infer<typeof pathItemSchema>>): readonly Omit<ApiOperation, "referencedSchemas">[] {
   return Object.entries(paths).flatMap(([path, item]) =>
     HTTP_METHODS.flatMap((method) => {
@@ -229,7 +247,7 @@ function operationsFromPaths(paths: Record<string, z.infer<typeof pathItemSchema
           const contentObj = content as Record<string, unknown>;
           const jsonContent = contentObj["application/json"] as Record<string, unknown> | undefined;
           if (jsonContent) {
-            const example = jsonContent["example"] ?? jsonContent["examples"];
+            const example = jsonContent["example"] ?? firstNamedExample(jsonContent["examples"]);
             let exampleText = "";
             if (example !== undefined) {
               exampleText = typeof example === "string" ? example : JSON.stringify(example, null, 2);
@@ -249,8 +267,9 @@ function operationsFromPaths(paths: Record<string, z.infer<typeof pathItemSchema
                 const ctVal = contentObj[ct] as Record<string, unknown> | undefined;
                 if (ctVal) {
                   let exampleText = "";
-                  if (ctVal["example"] !== undefined) {
-                    exampleText = typeof ctVal["example"] === "string" ? ctVal["example"] : JSON.stringify(ctVal["example"], null, 2);
+                  const ctExample = ctVal["example"] ?? firstNamedExample(ctVal["examples"]);
+                  if (ctExample !== undefined) {
+                    exampleText = typeof ctExample === "string" ? ctExample : JSON.stringify(ctExample, null, 2);
                   } else if (ctVal["schema"]) {
                     exampleText = getExampleTextFromSchema(ctVal["schema"]);
                   }
@@ -273,14 +292,14 @@ function operationsFromPaths(paths: Record<string, z.infer<typeof pathItemSchema
         summary: operation.summary ?? id,
         description: typeof operation.description === "string" ? operation.description : "",
         tags: Array.isArray(operation.tags) ? operation.tags.filter((tag): tag is string => typeof tag === "string") : [],
-        parameters: (operation.parameters ?? [])
+        parameters: mergeParameters(item.parameters ?? [], operation.parameters ?? [])
           .filter((parameter): parameter is Extract<typeof parameter, { name: string }> => "name" in parameter)
           .map((parameter) => {
             const schema = parameter.schema;
             const schemaType = schema && typeof schema["type"] === "string" ? schema["type"] : undefined;
             const schemaDefault = schema ? schema["default"] : undefined;
             const schemaExample = schema ? schema["example"] : undefined;
-            const rawExample = parameter.example !== undefined ? parameter.example : schemaExample;
+            const rawExample = parameter.example ?? firstNamedExample(parameter.examples) ?? schemaExample;
             const rawDefault = parameter.default !== undefined ? parameter.default : schemaDefault;
 
             const example = (typeof rawExample === "string" || typeof rawExample === "number" || typeof rawExample === "boolean") ? rawExample : undefined;
