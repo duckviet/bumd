@@ -4,6 +4,8 @@ export async function createTestServer() {
   process.env["DEPLOY_STORE"] = "memory";
   process.env["API_TOKEN_STORE"] = "memory";
   process.env["WEBHOOK_DELIVERY_STORE"] = "memory";
+  // Hermetic: never start BullMQ workers against whatever Redis the developer's .env points at.
+  delete process.env["REDIS_URL"];
   process.env["DATABASE_URL"] ??= "postgresql://bumd:bumd@localhost:5436/bumd";
   process.env["BUMD_ADMIN_SESSION_TOKEN"] = "test_admin_session_not_secret";
   process.env["BUMD_ADMIN_SESSION_ORGS"] = "*";
@@ -28,4 +30,24 @@ export async function createApiToken(harness, role, org = "acme", name = "manage
   });
   assert.equal(response.statusCode, 201, response.payload);
   return JSON.parse(response.payload).token;
+}
+
+// Registers a fresh dashboard user; registration creates an owned personal organization.
+export async function registerDashboardOwner(harness, label = "owner") {
+  const response = await harness.inject({
+    method: "POST",
+    url: "/v1/dashboard/auth/register",
+    payload: {
+      email: `${label}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`,
+      password: "correct horse battery staple",
+      name: label,
+    },
+  });
+  assert.equal(response.statusCode, 201, response.payload);
+  const { user, accessCredential } = JSON.parse(response.payload);
+  return {
+    headers: { Authorization: `Bearer ${accessCredential}` },
+    orgSlug: `personal-${user.id}`,
+    orgId: `org_personal_${user.id}`,
+  };
 }
