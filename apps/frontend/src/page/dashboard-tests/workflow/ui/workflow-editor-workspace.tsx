@@ -81,7 +81,13 @@ export function WorkflowEditorWorkspace({
             className="absolute top-0 left-0 right-0 h-1.5 cursor-ns-resize bg-transparent hover:bg-signal-orange/30 active:bg-signal-orange/50 transition-colors z-30"
             onMouseDown={handleMouseDown}
           />
-          <div style={{ height: `${consoleHeight}px` }} className="w-full">
+          <div
+            // User-dragged height is a runtime value no utility class can express; set it on the element.
+            ref={(element) => {
+              if (element !== null) element.style.height = `${consoleHeight}px`;
+            }}
+            className="w-full"
+          >
             <RunConsole
               nodes={state.definition.nodes}
               onClose={() => {

@@ -11,6 +11,7 @@
       "@/*": ["src/*"]
     },
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "allowJs": false,
     "incremental": true,
     "isolatedModules": true,

@@ -135,13 +135,15 @@ test("dashboard lists only member org docs and blocks cross org access", async (
 test("member creates doc and sees it in dashboard list", async () => {
   await withFrontend(async (baseUrl) => {
     const jar = await signupLoginAndInvite(baseUrl, "creator@example.com", "member_acme");
+    // Unique per run: the doc persists in the shared database and slugs are unique per organization.
+    const slug = `ledger-${Date.now()}`;
     const created = await request(baseUrl, "/app/acme/docs/new", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: form({ name: "Ledger API", slug: "ledger", visibility: "private", theme: "clean" }),
+      body: form({ name: "Ledger API", slug, visibility: "private", theme: "clean" }),
     }, jar);
     assert.equal(created.response.status, 303);
-    assert.match(created.response.headers.get("location") ?? "", /\/app\/acme\/docs\/ledger/u);
+    assert.match(created.response.headers.get("location") ?? "", new RegExp(`/app/acme/docs/${slug}`, "u"));
 
     const list = await request(baseUrl, "/app/acme/docs", {}, jar);
     assert.equal(list.response.status, 200);

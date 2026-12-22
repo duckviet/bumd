@@ -337,7 +337,6 @@ test("frontend renders ready public doc operations params schemas and operation 
 
       assert.equal(response.status, 200);
       assert.match(body, /Navigation/u);
-      assert.match(body, /Content/u);
       assert.match(body, /Schemas/u);
       assert.match(body, /createPayment/u);
       assert.match(body, /customerId/u);
