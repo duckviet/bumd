@@ -2,6 +2,7 @@ import { Logger } from "@nestjs/common";
 import { Queue, type JobsOptions } from "bullmq";
 import type { TestWorkflowJobData } from "./runner/test-workflow-runner.service.js";
 import { TEST_WORKFLOW_QUEUE_NAME } from "./runner/test-workflow-queue.js";
+import { logBullMqErrors } from "../queue/bullmq-errors.js";
 
 export class TestWorkflowRunDispatcher {
   private readonly queue: Queue<TestWorkflowJobData> | null;
@@ -9,7 +10,7 @@ export class TestWorkflowRunDispatcher {
 
   public constructor(redisUrl: string | undefined) {
     this.queue = redisUrl
-      ? new Queue<TestWorkflowJobData>(TEST_WORKFLOW_QUEUE_NAME, { connection: { url: redisUrl } })
+      ? logBullMqErrors(new Queue<TestWorkflowJobData>(TEST_WORKFLOW_QUEUE_NAME, { connection: { url: redisUrl } }), TEST_WORKFLOW_QUEUE_NAME)
       : null;
   }
 

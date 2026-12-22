@@ -6,6 +6,7 @@ import {
   type TestWorkflowJobData,
 } from "./test-workflow-runner.service.js";
 import { TEST_WORKFLOW_QUEUE_NAME } from "./test-workflow-queue.js";
+import { logBullMqErrors } from "../../queue/bullmq-errors.js";
 
 @Injectable()
 export class TestWorkflowBullMqWorkerService implements OnModuleInit, OnModuleDestroy {
@@ -18,11 +19,11 @@ export class TestWorkflowBullMqWorkerService implements OnModuleInit, OnModuleDe
     if (options === null) {
       return;
     }
-    this.worker = new Worker<TestWorkflowJobData>(
+    this.worker = logBullMqErrors(new Worker<TestWorkflowJobData>(
       TEST_WORKFLOW_QUEUE_NAME,
       async (job: Job<TestWorkflowJobData>) => this.runner.process(job.data),
       options,
-    );
+    ), TEST_WORKFLOW_QUEUE_NAME);
   }
 
   public async onModuleDestroy(): Promise<void> {
