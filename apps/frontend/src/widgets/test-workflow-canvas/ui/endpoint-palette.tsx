@@ -21,7 +21,7 @@ export function EndpointPalette({ operations }: EndpointPaletteProps) {
 
   const onDragStart = (event: React.DragEvent, op: PaletteOperation) => {
     event.dataTransfer.setData("application/reactflow", JSON.stringify(op));
-    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.effectAllowed = "copy";
   };
 
   const filtered = operations.filter((op) => {
